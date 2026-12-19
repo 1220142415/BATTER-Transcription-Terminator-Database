@@ -38,7 +38,7 @@ temp/
 .venv/
 node_modules/
 .next/
-# dist/ also holds generated Pages and Worker staging sites.
+# dist/ also holds generated Worker staging output.
 dist/
 .pages-preview/
 .playwright-cli/

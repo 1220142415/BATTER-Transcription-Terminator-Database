@@ -59,9 +59,11 @@ test("Data types distinguishes experimental positions, conserved structures and 
   assert(prediction.includes('BATTER deep-learning model'));
   assert.doesNotMatch(prediction, /false-positive|0\.1 per kb/i);
   const putative = intro.split('<div><dt>Putative terminators</dt>')[1].split('</dd>')[0];
-  assert.match(putative, /primary transcript 3′ ends.*downstream of homologous genes in closely related species/);
-  assert.match(putative, /Based on this observation, a data augmentation pipeline.*genomic regions are included in BTED as putative terminators/);
-  assert.doesNotMatch(putative, /\bGEM\b|\btrain(?:ing|ed)?\b/i);
+  assert.match(putative, /transcript 3′ ends downstream of bacterial protein-coding genes/);
+  assert.match(putative, /Rho-independent and Rho-dependent termination/);
+  assert.match(putative, /conserved downstream of homologous genes in closely related species/);
+  assert.match(putative, /Using the data augmentation pipeline described by .*Jin et al.*candidate 3′-end-associated stem-loop regions.*included in BTED as putative terminators/);
+  assert.doesNotMatch(putative, /\bprimary\b|\bRIT\b|\bRDT\b|\bGEM\b|\btrain(?:ing|ed)?\b/i);
   for (const entry of [prediction, putative]) assert(entry.includes('href="https://doi.org/10.1186/s40168-026-02454-1"'));
 });
 

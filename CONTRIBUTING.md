@@ -6,7 +6,7 @@ Report software issues or data corrections through [GitHub Issues](https://githu
 
 Use the entry points in [Architecture](docs/ARCHITECTURE.md). Edit generators, `site/`, the Worker or the JBrowse plugin rather than generated HTML in `dist/`. Keep documentation, comments and diagnostics in English.
 
-Run the relevant regression tests and these repository checks:
+Install the [test dependencies and build the plugin](README.md#local-checks), then run the relevant regression tests and repository checks:
 
 ```sh
 python scripts/validate_repo_layout.py

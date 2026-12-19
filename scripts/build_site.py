@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the BTED v0.4.0 genome-first static website from release files."""
+"""Shared page templates, frozen release readers and browser track preparation."""
 
 from __future__ import annotations
 
@@ -299,38 +299,6 @@ def _endpoint_assay(row: dict[str, str], source_context: dict[str, dict[str, str
 
 def _asset_exists(asset_map: dict[str, dict[str, object]], predicate) -> bool:
     return any(predicate(path, item) for path, item in asset_map.items())
-
-
-def _search_blob(assembly: str, rows: list[dict[str, str]]) -> str:
-    values = [assembly]
-    for row in rows:
-        values.extend(row.get(key, "") for key in ("species", "title", "pmid", "source_id", "assay", "raw_data_accessions"))
-    return " ".join(values).casefold()
-
-
-def home_content(genomes: list[dict[str, object]], computational_genomes=(), *, d1_metadata=False) -> str:
-    rows = [row for genome in genomes for row in genome["metadata_rows"]]
-    published = [row for row in rows if is_published_status(row.get("release_status")) and int(row["record_count_number"]) > 0]
-    # Full assembly accessions match the genome directory; datasets can overlap.
-    assemblies = {str(genome["assembly"]).upper() for genome in genomes} | {row[0].upper() for row in computational_genomes}
-    experimental_count = sum(any(is_published_status(row.get("release_status")) and int(row["record_count_number"]) > 0 for row in genome["metadata_rows"]) for genome in genomes)
-    metrics = ((len(assemblies), "Catalog genomes"),
-               (sum(row[10] for row in computational_genomes) + sum(r["prediction_count"] for g, r in load_predictions()["genomes"].items() if g in assemblies), "Predicted terminators"),
-               (sum(row[5] + row[7] for row in computational_genomes), "Putative terminators"),
-               (experimental_count, "Genomes with experimental data"),
-               (sum(int(row["record_count_number"]) for row in published), "transcript 3′-end records"),
-               (len({row["pmid"] for row in published}), "Source publications"))
-    summary = "".join(f'<div><strong>{"Loading…" if d1_metadata else f"{count:,}"}</strong><span>{label}</span></div>' for count, label in metrics)
-    return f'''<main class="home-page"{' data-live-summary' if d1_metadata else ''}>
-<section class="hero hero-compact"><div class="page-shell hero-inner"><div class="hero-copy"><h1>Bacterial transcript<br>3′-end database</h1><p>Experimental transcript 3′ ends, predicted terminators and putative terminators.</p><div class="hero-actions"><a class="button primary" href="genomes.html">Browse genomes <span aria-hidden="true">→</span></a><a class="button" href="data-notes">Data notes</a></div></div>
-<figure class="hero-diagram"><div class="diagram-heading"><span class="eyebrow">Transcription termination</span></div><img src="assets/termination-motif.svg" width="520" height="310" alt="RNA stem-loop, U-rich tail and transcript 3′ end aligned with a schematic signal peak."><figcaption>Intrinsic termination (schematic).</figcaption></figure></div></section>
-<section class="page-shell home-summary" aria-label="Release statistics">{summary}</section>
-<div class="page-shell home-content">
-<section class="home-explore" aria-label="BTED pages"><a href="genomes.html?dataset=experimental"><h2>Experimental transcript 3′ ends <span aria-hidden="true">↗</span></h2></a><a href="genomes.html"><h2>Genome catalog <span aria-hidden="true">↗</span></h2></a><a href="data-notes"><h2>Data notes <span aria-hidden="true">↗</span></h2></a></section>
-<section class="home-reference" id="batter-reference"><div><p class="eyebrow">Reference</p><h2>Sources and methods</h2></div>
-<div class="home-reference-content"><p class="home-citation">Jin, Y., Cui, J., Liu, R. et al. <a href="https://doi.org/10.1186/s40168-026-02454-1">Conserved 3′ stem-loop structures enable comprehensive analysis of bacterial transcription termination in metagenomes.</a> <em>Microbiome</em> <strong>14</strong>, 222 (2026).</p><p class="home-doi">DOI: <a href="https://doi.org/10.1186/s40168-026-02454-1">10.1186/s40168-026-02454-1</a></p>
-<div class="home-reference-links"><a class="button" href="https://doi.org/10.1186/s40168-026-02454-1">Read paper ↗</a><a class="button" href="https://github.com/1220142415/BATTER-Transcription-Terminator-Database">BTED repository ↗</a></div></div></section></div>
-</main>'''
 
 
 def load_reference_sizes() -> dict[str, list[int]]:
@@ -663,10 +631,6 @@ def genome_content(
     return content
 
 
-def redirect_html(title: str, *, destination: str, query_script: str) -> str:
-    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>{esc(title)} · BTED</title></head><body><p>Page moved. <a href="{esc(destination)}">Continue</a>.</p><script>{query_script}</script></body></html>'''
-
-
 def _write(path: Path, value: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(value, encoding="utf-8", newline="\n")
@@ -712,7 +676,6 @@ def build_site(
             raise SiteBuildError(f"Published release file is missing from the browser allowlist: {relative}")
 
     site_root.mkdir(parents=True, exist_ok=True)
-    _write(site_root / "index.html", page("Home", home_content(genomes, computational_genomes, d1_metadata=d1_metadata), current="home", scripts=("assets/home.js",)))
     _write(site_root / "genomes.html", page("Genomes", index_content(genomes, asset_map, taxonomy), current="genomes", scripts=("assets/genome-index.js",)))
     genome_files = 0
     for genome in genomes:
@@ -730,6 +693,22 @@ def build_site(
         )
         genome_files += 1
 
+    build_shared_pages(site_root)
+    return {
+        "release_version": RELEASE_VERSION,
+        "genome_count": len(genomes),
+        "genome_pages": genome_files,
+        "source_count": sum(len(genome["metadata_rows"]) for genome in genomes),
+        "endpoint_count": sum(
+            int(row["record_count_number"])
+            for genome in genomes for row in genome["metadata_rows"]
+            if is_published_status(row.get("release_status"))
+        ),
+        "release_files": len(files),
+    }
+
+
+def build_shared_pages(site_root: Path) -> None:
     data_notes = (Path(__file__).resolve().parents[1] / "site/data-notes.html").read_text(encoding="utf-8")
     examples = json.loads((Path(__file__).resolve().parents[1] / "site/assets/examples.json").read_text(encoding="utf-8"))
     example_cards = []
@@ -759,19 +738,6 @@ def build_site(
 <p class="usage-footnote">Counts page loads, including repeat visits; excludes API, downloads, JBrowse and crawlers. Locations are approximate. Data retained 400 days.</p>
 </main>'''
     _write(site_root / "usage.html", page("Site usage", usage, current="usage", scripts=("assets/usage.js",)))
-
-    return {
-        "release_version": RELEASE_VERSION,
-        "genome_count": len(genomes),
-        "genome_pages": genome_files,
-        "source_count": sum(len(genome["metadata_rows"]) for genome in genomes),
-        "endpoint_count": sum(
-            int(row["record_count_number"])
-            for genome in genomes for row in genome["metadata_rows"]
-            if is_published_status(row.get("release_status"))
-        ),
-        "release_files": len(files),
-    }
 
 
 def materialize_browser_tracks(release_root: Path, output_root: Path) -> list[dict[str, object]]:

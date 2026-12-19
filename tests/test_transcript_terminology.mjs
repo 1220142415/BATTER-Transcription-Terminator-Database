@@ -20,7 +20,7 @@ test('public copy does not reintroduce old collection and record labels', () => 
   for (const path of ['scripts/build_site.py', 'scripts/build_collections.py', 'scripts/stage_site.py',
     'site/assets/homepage.js', 'site/assets/collections.js', 'site/assets/genome-index.js',
     'site/assets/study-metadata.js', 'site/assets/batter-browser.js', 'worker/src/worker.js',
-    'worker/src/experimental-api.js', 'jbrowse-plugin/src/plugin.js']) {
+    'jbrowse-plugin/src/plugin.js']) {
     const source = read(path);
     assert.doesNotMatch(source, /Experimental 3[′'] ends|Published RNA 3′-end records|(?<!transcript )3′-end records/, path);
   }

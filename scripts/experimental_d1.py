@@ -286,7 +286,7 @@ def _asset_manifest(
         }
         by_path[logical_path] = item
         # release.json is machine metadata only. Keep it in the URL allowlist
-        # used by Pages, but never expose it through the D1 asset proxy.
+        # used by static builds, but never expose it through the D1 asset proxy.
         if logical_path != "release.json":
             assets.append(item)
     missing_release_assets = sorted(set(release_files) - set(by_path))

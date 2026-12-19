@@ -242,7 +242,7 @@ def main() -> int:
         study_gff3 = asset_by_path.get(str(source.get("record_root") or ""))
         source_track_gff3 = asset_by_path.get(f"tracks/{source_id}/endpoints.gff3")
         endpoint_gff3 = source_track_gff3 or study_gff3
-        # v0.3 source BEDs are generated into the Pages/Worker static tree.
+        # v0.3 source BEDs are generated into the Worker static tree.
         # v0.4 stores endpoint features by genome and PMID. A published feature
         # track is public only when its exact GFF3 file is in the allowlist.
         # The legacy fallback remains for v0.3 migration tests and old bundles.

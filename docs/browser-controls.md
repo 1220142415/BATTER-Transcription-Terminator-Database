@@ -16,13 +16,13 @@ Embedded feature tracks fit the features in the visible genomic window. Empty tr
 
 Click a feature for its attributes and sequence in the **Feature details** panel. Gene annotations show the gene name, annotated gene product, locus tag and protein accession when available. Experimental 3′ ends show their position, strand, study and associated gene. Predicted terminator regions show their prediction score and estimated false positives per kb; putative terminators show their derivation, Rfam accession and exact reference-sequence match when available. Endpoint, predicted and putative terminator titles, labels, tooltips and details omit internal record IDs; processing fields and file paths are omitted from all scientific-feature displays. Downloads retain the original fields. **Share view** preserves the location, scale, orientation and registered public tracks. It warns when user-added tracks are omitted.
 
-Open **About track** for the data source, assay or prediction method, and whole-track count. Reference tracks show their assembly and available sequence totals; annotation tracks identify their source and feature type. Projected endpoints name the original and displayed assemblies. Publication details are collapsed behind the citation links. Sample accessions appear once, and signal units are shown when recorded. Technical adapter settings and internal file URLs are omitted; user-added tracks retain their native information panel.
+Open **About track** for the data source, assay or prediction method, and whole-track count. Reference tracks show their assembly and available sequence totals; annotation tracks identify their source and feature type. Publication details are collapsed behind the citation links. Sample accessions appear once, and signal units are shown when recorded. Technical adapter settings and internal file URLs are omitted; user-added tracks retain their native information panel.
 
 ## Symbols and counts
 
 | Display | Meaning |
 |---|---|
-| Solid flag | Experimental one-base 3′-end record |
+| Flag | Experimental one-base 3′-end record |
 | Bar with outward arrowhead | Predicted or putative terminator interval; arrowhead marks its strand-oriented 3′ boundary |
 | Green / red | Positive / negative strand |
 | Pale context band | Optional model-input sequence window |
@@ -47,7 +47,7 @@ Prediction tracks offer their registered files through **Download track data**. 
 
 ## Primary classification for experimental ends and predictions
 
-Experimental and prediction headers show **Primary**, **Unclassified** (when present) and **Total** for both strands of the current contig. Counts include hidden sites. Filled flags and arrowheads mark primary sites; outlines mark non-primary sites and outlines with a center dot mark unclassified sites. All sites are visible by default. Under **Feature filters**, clear **Show non-primary sites** or **Show non-primary predictions** to hide non-primary markers.
+Experimental and prediction headers show **Total** only, including hidden sites on both strands of the current contig. The Unclassified legend appears only when CDS annotation is unavailable. Filled flags and arrowheads mark primary sites; outlines mark non-primary sites and outlines with a center dot mark unclassified sites. All sites are visible by default. Under **Feature filters**, clear **Show non-primary sites** or **Show non-primary predictions** to hide non-primary markers.
 
 Following the [BATTER supplementary methods](https://doi.org/10.1186/s40168-026-02454-1), a primary endpoint lies **1–128 nt downstream of a CDS on the same strand**. The distance starts after the CDS 3′ boundary: increasing coordinates on the positive strand, decreasing coordinates on the negative strand. The 128th nucleotide is included. Multiple endpoints may qualify for one CDS. The browser uses the registered annotation for the matching assembly and contig; it does not use organism names or assembly-specific rules. An explicitly circular reference annotation permits classification across the origin.
 
@@ -57,7 +57,7 @@ Where the visible reference track contains only gene records, the classifier use
 
 Feature details retain the distance from the nearest upstream CDS boundary when available, without repeating the classification or its definition. Missing CDS annotations (including gene-only reference files), unknown strands and non-single-base experimental records remain unclassified and visible. Annotation fetch errors appear as track errors so an unavailable file cannot silently turn endpoints into non-primary records.
 
-The filter applies to experimental one-base endpoint records. Continuous BigWig signals, predicted terminators and source downloads retain their original content.
+Filtering experimental endpoints or predictions changes only the visible markers. BigWig signals and downloads are unchanged.
 
 ## BigWig signal
 

@@ -33,7 +33,7 @@ FORBIDDEN_EXTENSIONS = {
     ".fa", ".fasta", ".fna",
 }
 
-# The staged Pages artifact may contain the separately released JBrowse bundle.
+# The staged Worker artifact may contain the separately released JBrowse bundle.
 # These file types remain forbidden in the checked-in ``site/`` source, but are
 # expected under ``jbrowse/`` after the versioned asset is unpacked.
 ALLOWED_JBROWSE_SUFFIXES = {
@@ -50,7 +50,7 @@ TEXT_EXTENSIONS = {".html", ".htm", ".css", ".js", ".json", ".xml", ".txt", ".md
 # Absolute paths, root-relative links and local filesystem paths
 ABSOLUTE_PATH_PATTERNS = [
     (re.compile(r"""(?:href|src|action)\s*=\s*["']/(?!/)""", re.IGNORECASE),
-     "Root-relative link (href=\"/...\"); breaks GitHub Pages project paths"),
+     "Root-relative link (href=\"/...\"); breaks portable staging paths"),
     (re.compile(r"""url\(\s*["']?/(?!/)""", re.IGNORECASE),
      "Root-relative CSS resource (url(/...))"),
     (re.compile(r"""(?:href|src)\s*=\s*["']//""", re.IGNORECASE),
@@ -423,7 +423,7 @@ def check_links(path: Path, site_root: Path, rel: str, problems: list[str]) -> N
             if route and (site_root / route[1] / "genome.html").is_file():
                 continue  # The Worker validates the accession and serves this shared shell.
             # JBrowse is intentionally delivered as a versioned GitHub Release
-            # asset and unpacked beside the site during Pages deployment.  The
+            # asset and unpacked beside the site during staging.  The
             # source-only site may therefore contain valid future links before
             # the bundle is staged.  Once a ``jbrowse`` directory exists in the
             # validation root, missing files inside it are treated as errors.
@@ -494,7 +494,7 @@ def main() -> int:
             problems.append(f"Missing required file: {name}")
 
     # The raw checked-in ``site/`` source has no bundled JBrowse shell. A
-    # Pages/Worker artifact does and must carry the same fixed HF revision.
+    # Worker artifact does and must carry the same fixed HF revision.
     if (site_dir / "jbrowse").is_dir():
         allowed_v04_paths = validate_fixed_hf_release(site_dir, problems)
 

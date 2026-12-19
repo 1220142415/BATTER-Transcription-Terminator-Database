@@ -13,20 +13,12 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      HF_V04_DATA_BASE_URL: https://huggingface.co/datasets/liurulong/terminator/resolve/eea5b7225975b224a1c837f60c4fa10497fef022/v0.4.0
-      PUBLISHED_DATA_COMMIT: 8132334474a70cc609261fb0dc05011fbfd9e8ef
-      PUBLISHED_RELEASE_ROOT: dist/published-snapshot/data/public/v0.4.0
     steps:
       - uses: actions/checkout@v4
-      # Keep website checksums aligned with HF until the pending metadata update is published.
-      - name: Restore the published data snapshot
-        run: |
-          git fetch --depth=1 origin "$PUBLISHED_DATA_COMMIT"
-          mkdir -p dist/published-snapshot
-          git archive "$PUBLISHED_DATA_COMMIT" data/public/v0.4.0 | tar -x -C dist/published-snapshot
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: python3 -m pip install -r scripts/requirements-test.txt
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -55,17 +47,5 @@ jobs:
           node --check site/assets/genome-index.js
           node --check site/assets/genome-page.js
           node --check jbrowse-plugin/dist/bted-track-plugin.js
-      - name: Rebuild pinned asset allowlist
-        run: |
-          python3 scripts/prepare_reference.py --output-root dist/browser-objects
-          python3 scripts/build_site.py --release-root "$PUBLISHED_RELEASE_ROOT" --output-root dist/browser-objects
-          python3 scripts/build_asset_manifest.py --release-root "$PUBLISHED_RELEASE_ROOT" --revision eea5b7225975b224a1c837f60c4fa10497fef022 --output "$RUNNER_TEMP/browser_assets.tsv"
-          cmp data/registry/browser_assets.v0.4.0.tsv "$RUNNER_TEMP/browser_assets.tsv"
-      - name: Download the versioned JBrowse application archive
-        run: gh release download preview-v0.2.0 --repo seu-yolo/BATTER-Transcription-Terminator-Database --pattern 'BTED-v0.2.0-jbrowse-assets.tar.gz*' --dir "$RUNNER_TEMP"
-      - name: Assemble Pages and Worker sites
-        run: |
-          python3 scripts/stage_site.py --mode pages --release-root "$PUBLISHED_RELEASE_ROOT" --release-archive "$RUNNER_TEMP/BTED-v0.2.0-jbrowse-assets.tar.gz" --release-sha256-file "$RUNNER_TEMP/BTED-v0.2.0-jbrowse-assets.tar.gz.sha256" --hf-data-base-url "$HF_V04_DATA_BASE_URL" --output-dir "$RUNNER_TEMP/bted-pages"
-          python3 scripts/stage_site.py --mode worker --release-root "$PUBLISHED_RELEASE_ROOT" --release-archive "$RUNNER_TEMP/BTED-v0.2.0-jbrowse-assets.tar.gz" --release-sha256-file "$RUNNER_TEMP/BTED-v0.2.0-jbrowse-assets.tar.gz.sha256" --hf-data-base-url "$HF_V04_DATA_BASE_URL" --output-dir "$RUNNER_TEMP/bted-worker"
-          python3 scripts/validate-site.py "$RUNNER_TEMP/bted-pages"
-          python3 scripts/validate-site.py "$RUNNER_TEMP/bted-worker"
+      - name: Verify pinned inputs and stage the Worker site
+        run: python3 scripts/stage_site.py --published

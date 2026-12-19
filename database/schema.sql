@@ -3,7 +3,8 @@ PRAGMA foreign_keys = ON;
 -- Cloudflare D1 experimental-data schema.
 -- Source annotations and gene rows remain outside D1: they are served as
 -- registered HF/metadata assets and the current catalogue UI does not query
--- gene records. Apply numbered migrations after this base schema as documented.
+-- gene records. For an empty local database, run scripts/init_database.py.
+-- This baseline already includes changes from some historical migrations.
 
 CREATE TABLE IF NOT EXISTS release_versions (
   release_version TEXT PRIMARY KEY,
@@ -118,7 +119,7 @@ CREATE TABLE IF NOT EXISTS assets (
   release_version TEXT NOT NULL REFERENCES release_versions(release_version),
   assembly_accession TEXT,
   source_id TEXT,
-  asset_kind TEXT NOT NULL CHECK (asset_kind IN ('fasta', 'fai', 'gff3', 'tbi', 'bigwig', 'bed', 'config', 'metadata', 'checksum', 'archive', 'gzi')),
+  asset_kind TEXT NOT NULL CHECK (asset_kind IN ('fasta', 'fai', 'gff3', 'tbi', 'bigwig', 'bed', 'config', 'metadata', 'checksum', 'archive')),
   logical_path TEXT NOT NULL,
   origin_url TEXT NOT NULL,
   origin_host TEXT NOT NULL,

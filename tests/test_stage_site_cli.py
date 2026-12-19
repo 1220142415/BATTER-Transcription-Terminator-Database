@@ -35,6 +35,15 @@ class StageSiteCliTests(unittest.TestCase):
         self.assertIn('id="examples"', original)
         self.assertIn('href="#examples"', original)
 
+    def test_published_build_rejects_mixed_release_inputs(self):
+        for flag in ("--release-root", "--hf-data-base-url", "--browser-assets-manifest", "--browser-objects-root"):
+            with self.subTest(flag=flag), patch.object(sys, "argv", ["stage_site.py", "--published", flag, "other"]), \
+                    patch.object(stage_site, "stage_published") as build, \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                stage_site.main()
+            self.assertEqual(error.exception.code, 2)
+            build.assert_not_called()
+
     def test_retired_website_version_is_rejected_before_build(self):
         with patch.object(sys, "argv", ["stage_site.py", "--mode", "worker", "--jbrowse-dir", "unused",
                                         "--data-version", "v0.3.0"]), \

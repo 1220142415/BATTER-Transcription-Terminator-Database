@@ -4,10 +4,6 @@ import {DatabaseSync} from "node:sqlite";
 import test from "node:test";
 const source=readFileSync(new URL("../worker/src/worker.js",import.meta.url),"utf8");
 const {default:worker}=await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
-test("inline extension matches its maintainable source",()=>{
- const module=readFileSync(new URL("../worker/src/experimental-api.js",import.meta.url),"utf8").replaceAll("export async function ","async function ");
- assert(source.replaceAll("\r\n","\n").startsWith("// BTED_EXPERIMENTAL_V05_EXTENSION_BEGIN\n"+module.replaceAll("\r\n","\n")+"\n// BTED_EXPERIMENTAL_V05_EXTENSION_END"));
-});
 const db=new DatabaseSync(":memory:");
 db.exec(`CREATE TABLE bted_experimental_v05_assemblies(accession TEXT,organism TEXT,endpoint_count INTEGER,source_count INTEGER,contigs_json TEXT,hf_revision TEXT);
 CREATE TABLE bted_experimental_v05_sources(source_id TEXT,assembly_accession TEXT,pmid TEXT,doi TEXT,evidence_class TEXT,assay TEXT,record_count INTEGER,metadata_json TEXT);

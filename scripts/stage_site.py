@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble Pages or Worker site assets from a verified BTED JBrowse release."""
+"""Assemble Worker site assets from a verified BTED JBrowse release."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import uuid
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
@@ -20,7 +21,7 @@ from urllib.parse import quote, urlsplit
 
 from build_batter_browser import build as build_batter_browser
 import build_site as v04_site
-from build_site import SiteBuildError, build_site as build_v04_site, materialize_browser_tracks, read_release as read_v04_release
+from build_site import SiteBuildError, build_shared_pages, materialize_browser_tracks, read_release as read_v04_release
 from experimental_predictions import prediction_assets, load_predictions, apply_prediction_track, prediction_only_config
 from experimental_signals import apply_signal_tracks, signal_assets
 
@@ -41,6 +42,8 @@ HF_V04_DATA_BASE_PATTERN = re.compile(
     r"^https://huggingface\.co/datasets/liurulong/terminator/resolve/([0-9a-f]{40})/v0\.4\.0$"
 )
 HF_DATASET_ROOT = "https://huggingface.co/datasets/liurulong/terminator/resolve"
+PUBLISHED_COMMIT = "8132334474a70cc609261fb0dc05011fbfd9e8ef"
+PUBLISHED_REVISION = "eea5b7225975b224a1c837f60c4fa10497fef022"
 V03_SHARED_REVISION = "90651318aedf5a5ca26b8308070927d36fd3d6c9"
 V03_SHARED_BASE_URL = f"{HF_DATASET_ROOT}/{V03_SHARED_REVISION}/v0.3.0"
 V04_BROWSER_ASSET_FIELDS = ("logical_path", "url", "byte_size", "sha256", "revision", "asset_kind")
@@ -590,7 +593,7 @@ def load_v04_browser_assets(
     except OSError as exc:
         raise StageError(f"Could not read browser asset manifest: {manifest_path}") from exc
 
-    _release, release_files = read_v04_release(release_root)
+    _, release_files = read_v04_release(release_root)
     assets: dict[str, dict[str, object]] = {}
     remote_v04_bases: set[str] = set()
     versions_seen: set[str] = set()
@@ -1166,7 +1169,7 @@ def build_v04_jbrowse_configs(
     asset_paths: dict[str, dict[str, str]],
 ) -> tuple[dict[str, str], dict[str, str], dict[str, object]]:
     """Create one combined genome config with independent per-source GFF3 tracks."""
-    release, release_files = read_v04_release(release_root)
+    release, _ = read_v04_release(release_root)
     genomes = release.get("genomes", [])
     if not isinstance(genomes, list):
         raise StageError("v0.4.0 release.json genomes must be a list")
@@ -1356,7 +1359,7 @@ def build_v04_jbrowse_configs(
     return browser_configs, track_ids, catalog
 
 
-def write_data_release_json(destination: Path, assets: dict[str, dict[str, object]], v04_revision: str | None, *, worker_fallback: bool = False) -> None:
+def write_data_release_json(destination: Path, assets: dict[str, dict[str, object]], v04_revision: str | None) -> None:
     payload_assets: dict[str, dict[str, object]] = {}
     for logical_path, asset in sorted(assets.items()):
         payload_assets[logical_path] = {
@@ -1366,7 +1369,7 @@ def write_data_release_json(destination: Path, assets: dict[str, dict[str, objec
             "revision": asset["revision"],
             "asset_kind": asset["asset_kind"],
         }
-        if worker_fallback and logical_path != "release.json":
+        if logical_path != "release.json":
             payload_assets[logical_path]["fallback_url"] = f"/api/assets/v0.4.0--{hashlib.sha256(logical_path.encode('utf-8')).hexdigest()}"
     payload = {
         "releaseVersion": "v0.4.0",
@@ -1477,7 +1480,6 @@ def hide_unpublished_examples(site_root: Path) -> None:
 
 
 def assemble(
-    mode: str,
     output: Path,
     jbrowse_dir: Path | None,
     archive: Path | None,
@@ -1486,8 +1488,9 @@ def assemble(
     browser_assets_manifest: Path,
     browser_objects_root: Path,
     hf_v04_data_base_url: str | None = None,
+    verify_allowlist: bool = False,
 ) -> None:
-    """Assemble the genome-first v0.4.0 Pages or Worker static site."""
+    """Assemble the Worker site from pinned scientific and browser inputs."""
     check_output_path(output, jbrowse_dir)
     if archive is not None:
         if checksum_file is None:
@@ -1514,10 +1517,19 @@ def assemble(
             shutil.copytree(jbrowse_dir.resolve(), package_root, copy_function=shutil.copyfile)
 
         run_validator("validate_jbrowse_release.py", package_root, "--legacy-compact-baseline")
-        release, release_files = read_v04_release(release_root)
+        release, _ = read_v04_release(release_root)
         # Keep the filtered browser GFF3 objects reproducible from the public
         # study GFF3s before the manifest or any JBrowse config is accepted.
         materialize_browser_tracks(release_root, browser_objects_root)
+        if verify_allowlist:
+            from build_asset_manifest import build_manifest
+
+            expected = build_manifest(release_root, browser_objects_root, PUBLISHED_REVISION)
+            with browser_assets_manifest.open(encoding="utf-8", newline="") as handle:
+                if list(csv.DictReader(handle, delimiter="\t")) != [
+                    {key: str(value) for key, value in row.items()} for row in expected
+                ]:
+                    raise StageError("Published browser allowlist differs from the pinned inputs")
         assets, v04_base_url = load_v04_browser_assets(
             browser_assets_manifest,
             release_root,
@@ -1541,7 +1553,7 @@ def assemble(
             ):
                 raise StageError(f"Shared JBrowse asset is not pinned by the v0.4.0 asset manifest: {logical_path}")
 
-        browser_configs, track_ids, browser_catalog = build_v04_jbrowse_configs(
+        _, track_ids, browser_catalog = build_v04_jbrowse_configs(
             package_root,
             release_root,
             assets,
@@ -1623,29 +1635,21 @@ def assemble(
         shutil.copyfile(browser_objects_root / "endpoint-counts.json",
                         temp_stage / "assets/experimental-endpoint-counts.json")
         v04_revision = normalize_v04_data_base_url(v04_base_url)[1] if v04_base_url else None
-        write_data_release_json(temp_stage, assets, v04_revision, worker_fallback=mode == "worker")
+        write_data_release_json(temp_stage, assets, v04_revision)
         if not v04_base_url:
             copy_v04_local_assets(temp_stage, assets)
-        computational_genomes = json.loads((REPO_ROOT / "data/registry/batter-browser.json").read_text(encoding="utf-8"))["genomes"] if mode == "worker" else ()
-        build_v04_site(temp_stage, release_root, assets, browser_configs, track_ids, computational_genomes=computational_genomes, d1_metadata=mode == "worker")
+        build_shared_pages(temp_stage)
         hide_unpublished_examples(temp_stage)
         from export_experimental_metadata import stage_metadata
+        from build_collections import build as build_collections
         stage_metadata(temp_stage / "assets")
-        if mode == "worker":
-            # build_collections immediately retires the aggregate genomes.html directory.
-            # Do not bind its obsolete projection to the live D1 collection site.
-            build_batter_browser(temp_stage, bind_legacy_directory=False)
-            from build_collections import build as build_collections
-            build_collections(temp_stage, release_root)
+        shutil.copyfile(REPO_ROOT / "data/registry/home_statistics.json", temp_stage / "assets/home_statistics.json")
+        build_batter_browser(temp_stage, (record["assembly"] for record in release["genomes"]))
+        build_collections(temp_stage, release_root)
 
         file_count, total_bytes = copy_worker_shell(package_root, temp_stage / "jbrowse")
         run_validator("validate-site.py", temp_stage)
-        if mode == "worker":
-            print(f"PASS  Worker v0.4.0 shell staged: {file_count} files, {total_bytes:,} bytes")
-        elif mode == "pages":
-            print(f"PASS  Pages v0.4.0 site staged at {output}")
-        else:
-            raise StageError(f"Unknown staging mode: {mode}")
+        print(f"PASS  Worker site staged: {file_count} JBrowse files, {total_bytes:,} bytes")
         _publish_stage(temp_stage, output)
     finally:
         if temp_stage.exists():
@@ -1801,47 +1805,82 @@ def _publish_stage(stage_root: Path, output: Path) -> None:
     marker.write_text(json.dumps({"generated_by": "scripts/stage_site.py"}, indent=2) + "\n", encoding="utf-8")
 
 
+def stage_published(output: Path) -> None:
+    """Use the same immutable inputs for a clean checkout and CI."""
+    from prepare_reference import prepare
+
+    cache = REPO_ROOT / "dist/jbrowse-release"
+    cache.mkdir(parents=True, exist_ok=True)
+    archive = cache / ARCHIVE_NAME
+    checksum = cache / (ARCHIVE_NAME + ".sha256")
+    if not archive.is_file() or not checksum.is_file():
+        subprocess.run(["gh", "release", "download", "preview-v0.2.0", "--repo",
+                        "seu-yolo/BATTER-Transcription-Terminator-Database",
+                        "--pattern", ARCHIVE_NAME + "*", "--skip-existing", "--dir", str(cache)], check=True)
+
+    def git(*args, check=True):
+        return subprocess.run(["git", *args], cwd=REPO_ROOT, check=check)
+
+    if git("cat-file", "-e", PUBLISHED_COMMIT, check=False).returncode:
+        git("fetch", "--depth=1", "origin", PUBLISHED_COMMIT)
+    with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
+        work = Path(tmp)
+        snapshot = work / "snapshot.tar"
+        git("archive", "--output", str(snapshot), PUBLISHED_COMMIT, "data/public/v0.4.0")
+        with tarfile.open(snapshot) as package:
+            package.extractall(work, filter="data")
+        prepare(work / "objects")
+        assemble(output=output, jbrowse_dir=None, archive=archive, checksum_file=checksum,
+                 release_root=work / "data/public/v0.4.0", browser_objects_root=work / "objects",
+                 browser_assets_manifest=REPO_ROOT / "data/registry/browser_assets.v0.4.0.tsv",
+                 hf_v04_data_base_url=f"{HF_DATASET_ROOT}/{PUBLISHED_REVISION}/v0.4.0",
+                 verify_allowlist=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("pages", "worker"), required=True)
+    parser.add_argument("--mode", choices=("worker",), help=argparse.SUPPRESS)
     parser.add_argument("--data-version", choices=("v0.4.0",), help=argparse.SUPPRESS)
     source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--published", action="store_true", help="Build from pinned inputs (recommended)")
     source.add_argument("--release-archive", type=Path, help="Versioned JBrowse release tar.gz")
     source.add_argument("--jbrowse-dir", type=Path, help="Local unpacked package fallback")
     parser.add_argument("--release-sha256-file", type=Path, help="Sidecar checksum for --release-archive")
-    parser.add_argument("--output-dir", type=Path, help="Staging directory (default depends on --mode)")
-    parser.add_argument("--hf-data-base-url", help="Fixed scientific-data resolve URL with a commit SHA")
+    parser.add_argument("--output-dir", type=Path, help="Staging directory (default: dist/worker-site)")
     parser.add_argument("--hf-v04-data-base-url", dest="hf_data_base_url", help=argparse.SUPPRESS)
+    parser.add_argument("--hf-data-base-url", help="Fixed scientific-data resolve URL with a commit SHA")
     parser.add_argument(
         "--release-root",
         type=Path,
-        default=REPO_ROOT / "data" / "public" / "v0.4.0",
         help="Local v0.4.0 canonical release directory",
     )
     parser.add_argument(
         "--browser-assets-manifest",
         type=Path,
-        default=REPO_ROOT / "data" / "registry" / "browser_assets.v0.4.0.tsv",
         help="Canonical browser asset allowlist TSV",
     )
     parser.add_argument(
         "--browser-objects-root",
         type=Path,
-        default=REPO_ROOT / "dist" / "browser-objects",
         help="Local generated browser asset objects root",
     )
     args = parser.parse_args()
-    default_output = "dist/pages-site" if args.mode == "pages" else "dist/worker-site"
     try:
+        output = args.output_dir or REPO_ROOT / "dist/worker-site"
+        if args.published:
+            if any((args.release_sha256_file, args.hf_data_base_url, args.release_root,
+                    args.browser_assets_manifest, args.browser_objects_root)):
+                parser.error("--published uses fixed inputs; only --output-dir can be customized")
+            stage_published(output)
+            return 0
         assemble(
-            mode=args.mode,
-            output=args.output_dir or Path(default_output),
+            output=output,
             jbrowse_dir=args.jbrowse_dir.expanduser().resolve() if args.jbrowse_dir else None,
             archive=args.release_archive.expanduser().resolve() if args.release_archive else None,
             checksum_file=args.release_sha256_file.expanduser().resolve() if args.release_sha256_file else None,
-            release_root=args.release_root.expanduser().resolve(),
-            browser_assets_manifest=args.browser_assets_manifest.expanduser().resolve(),
-            browser_objects_root=args.browser_objects_root.expanduser().resolve(),
+            release_root=(args.release_root or REPO_ROOT / "data" / "public" / "v0.4.0").expanduser().resolve(),
+            browser_assets_manifest=(args.browser_assets_manifest or REPO_ROOT / "data" / "registry" / "browser_assets.v0.4.0.tsv").expanduser().resolve(),
+            browser_objects_root=(args.browser_objects_root or REPO_ROOT / "dist" / "browser-objects").expanduser().resolve(),
             hf_v04_data_base_url=args.hf_data_base_url,
         )
     except (StageError, SiteBuildError, OSError, ValueError, tarfile.TarError, json.JSONDecodeError, subprocess.SubprocessError) as exc:

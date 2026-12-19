@@ -11,7 +11,7 @@ code and saved release receipts.
 |---|---|---|
 | Website and API | [`stage_site.py`](../scripts/stage_site.py), [`worker/`](../worker/src/worker.js), [`site/`](../site/assets/collections.js), [`JBrowse plugin`](../jbrowse-plugin/src/plugin.js) | Fixed scientific snapshot, original JBrowse application and local D1 fixture/configuration; see [build instructions](deployment.md) |
 | Frozen v0.4.0 experimental files | [`build_experimental_release.py`](../scripts/build_experimental_release.py), [`prepare_reference.py`](../scripts/prepare_reference.py), [`bted_pipeline/`](../bted_pipeline/__init__.py) | Retained archives and registry; this builder does not regenerate later experimental supplements |
-| v0.5.0 experimental extension | [`experimental-api.js`](../worker/src/experimental-api.js) reads the release | Source curation/build scripts and canonical evidence remain in the October 30–31 local batches |
+| v0.5.0 experimental extension | [`worker.js`](../worker/src/worker.js) reads the release | Source curation/build scripts and canonical evidence remain in the October 30–31 local batches |
 | November 19 experimental supplement | Generic v0.5.0 reader and asset registration schema | Source parsers, coordinate checks, sample mapping and publication preparation remain in `BTED-candidate-review-2026-11-19` |
 | Experimental predictions | [`experimental_predictions.py`](../scripts/experimental_predictions.py) handles bindings | Inference code, model inputs and packaging are separate; local November 6 and November 19 batches record those steps |
 | Experimental signal tracks | [`experimental_signals.py`](../scripts/experimental_signals.py), [`build_jbrowse_release.py`](../scripts/build_jbrowse_release.py) | Registered BigWig inputs and source-specific provenance; registration code is not a general raw-read processing pipeline |
@@ -39,17 +39,16 @@ inclusion decision.
 - GTDB TPE-supported records include an independent `batter` caller token,
   including `RNIE,batter`. Exclude RNIE-only records. Prediction records, unique
   experimental endpoints and source records are different counting units.
-- The current experimental inventory is 49,837 source records and 45,703 unique
-  original-reference endpoints. Accepted projections of 3,429 source records
-  provide alternative coordinates; 128 records remain only on their original
-  references. Projections do not increase source-record totals.
+- Count sites once per publication and unified assembly for the record total.
+  Merge exact same-strand coordinates across publications for the unique total.
+  Coordinate projections do not add independent evidence. See [current counts](releases/current.md).
 - Experimental scope excludes community meta-Term-seq and the candidate sources
   identified by DOI `10.1371/journal.pgen.1009634` and
   `10.1128/mSystems.00996-21`. Existing PMID `35491820` remains included.
 - Keep the fixed 1,000-genome analysis cohort distinct from the separate
   2,000-genome Figure 3 input collection. Read corrected gene-context shards
   through their saved `source_shards.json`, replacing superseded rows.
-- The current tree compares 20 BATTER literature experimental references with
+- The fixed analysis tree compares 20 BATTER literature experimental references with
   30 BTED references. These rings measure experimental-reference coverage.
   Model-training coverage requires a separate verified training inventory.
 

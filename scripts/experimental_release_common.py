@@ -118,25 +118,8 @@ def deterministic_gzip(data: bytes) -> bytes:
     return output.getvalue()
 
 
-def canonical_row(row: dict[str, Any], expected_columns: Iterable[str], label: str) -> dict[str, str]:
-    expected = tuple(expected_columns)
-    if set(row) != set(expected):
-        raise ValueError(f"{label}: columns do not match the expected schema")
-    values = {name: str(row[name]) for name in expected}
-    if any("\x00" in value for value in values.values()):
-        raise ValueError(f"{label}: NUL byte in value")
-    return values
-
-
 def load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def check_safe_relative(path: str) -> Path:
-    relative = Path(path)
-    if relative.is_absolute() or ".." in relative.parts or not relative.parts:
-        raise ValueError(f"Unsafe relative path: {path!r}")
-    return relative
 
 
 def endpoint_expected_default_fields() -> set[str]:

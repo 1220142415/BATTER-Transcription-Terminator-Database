@@ -1,4 +1,4 @@
-// BTED_EXPERIMENTAL_V05_EXTENSION_BEGIN
+// Experimental extension: registered assemblies, files and browser configuration.
 const VERSION = "v0.5.0";
 const ID = /^GCF_\d+\.\d+$/;
 const PREFIX = "genomes/experimental-only/";
@@ -198,7 +198,6 @@ async function experimentalV05Api(request,env) {
     files:files.map(f=>({...f,url:"/api/experimental-v05/files?path="+encodeURIComponent(f.logical_path)})),hf_revision:genome.hf_revision});
 }
 
-// BTED_EXPERIMENTAL_V05_EXTENSION_END
 const PUBLIC_EVIDENCE = new Set([
   "observed_signal",
   "called_endpoint",

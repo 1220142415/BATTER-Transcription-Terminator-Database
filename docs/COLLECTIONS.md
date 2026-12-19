@@ -66,7 +66,7 @@ GTDB's [FAQ](https://gtdb.ecogenomic.org/faq) explains the distinct higher taxa
 represented by alphabetic suffixes; these suffixes are not removed for coloring.
 
 - `/api/collections`: D1 release descriptions, per-collection counts and publication coverage.
-- `/api/collections/{collection}/directory?v={version}`: existing indexed, linked-facet D1 pagination, 25 rows per page.
+- `/api/collections/{collection}/directory?v={version}`: existing indexed, linked-facet D1 pagination (10 rows in the UI, 25 by API default).
 - `/api/collections/gtdb/{id}` and `/config`: D1 metadata and JBrowse config.
 - `/api/collections/gtdb/{id}/files/{file}?revision={snapshot_commit}`:
   allowlisted, fixed-revision scientific files with Range support. Reference FAI
@@ -148,9 +148,8 @@ Original files and coordinate mappings are retained for provenance.
 Signals retain their original references; Primary classification of projected
 endpoints uses the target reference. See [current release](releases/current.md).
 
-All three directories default to ascending Genome ID order. Experimental and
-GTDB use the existing index on their standard NCBI accessions; GEM uses natural
-accession keys. This avoids mixing raw and naturalized keys from older imports.
+Experimental and GTDB default to ascending assembly accession. The GEM UI
+shows annotated entries first, then sorts by Genome ID.
 Prediction methods remain available in data
 descriptions rather than badges beneath the headline counts.
 
@@ -185,18 +184,9 @@ Missing ranks are never filled from another system or a newer/paired assembly.
 `/api/collections/{collection}/{genome}/taxonomy` returns the selected default,
 all classifications and their evidence from D1. Experimental page metadata uses
 the explicit experimental collection release, not the latest unrelated directory.
-The detail page shows NCBI by default, with GTDB and historical GEM in separate
-expandable blocks. Study organism names, strains, coordinate files and signals
-remain unchanged. ZIP metadata adds named default-taxonomy and GTDB fields without
-overwriting study species. GTDB/GEM detail metadata exposes its classification
-records while retaining the existing browser configuration contracts.
-
-All 30 experimental references have verified NCBI taxonomy and supplementary
-GTDB R207.0 classification. GTDB coverage comprises 25 exact catalogue matches
-and five GTDB-Tk 2.3.2/R207_v2 classifications. `GCF_000005845.1` retains its
-recorded TaxID-based NCBI provenance; no assembly-version substitution is implied.
-Historical classification and import receipts remain local evidence, not online
-rollback directories or restart instructions.
+The Experimental detail page shows NCBI by default and GTDB as a supplement.
+Retain historical classifications for provenance without filling missing ranks
+from another system. Use the [current release](releases/current.md) for public coverage.
 
 `prepare_collections_d1.py` and `prepare_taxonomy_d1.py` retain fixed historical
 migration preconditions. Prepare a bounded current correction under the

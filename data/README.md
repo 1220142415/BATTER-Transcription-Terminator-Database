@@ -11,7 +11,7 @@
 
 Production metadata is served from D1. Frozen metadata files document their release; they are not an alternative production source. Database schema and corrections are under [`database/`](../database/README.md). Durable source evidence, SQL candidates and local database copies belong in `_workspace/outputs/<batch>/`; `dist/` holds disposable build products.
 
-The v0.4.0 package registers 21 references. Twenty have published experimental endpoints; S002 / `GCF_000005845.2` is metadata-only. See [membership rules](../docs/COLLECTIONS.md#experimental-membership).
+For updates, start with the [curated exports](../database/README.md#refresh-experimental-downloads) and [homepage snapshot](../docs/COLLECTIONS.md#homepage-statistics-snapshot). The frozen package contains 21 references, 20 with endpoints. S002 is metadata-only in that package; later sources add endpoints for `GCF_000005845.2`. See [membership rules](../docs/COLLECTIONS.md#experimental-membership).
 
 Retain source accessions, article and supplementary-file URLs, reference versions, field mappings and curation decisions. Original scientific files and evidence remain in their source language and format.
 

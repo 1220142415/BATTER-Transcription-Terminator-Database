@@ -20,11 +20,11 @@ D1 is the production metadata source. JSON is the API response format. Homepage 
 | `worker/wrangler.jsonc` | Deployment and D1 binding |
 | `site/assets/`, `site/css/` | Directory controls, study cards, downloads and layout |
 | `scripts/stage_site.py` | Build orchestration and pinned JBrowse patches |
-| `scripts/build_site.py` | Experimental pages and shared page components |
-| `scripts/build_batter_browser.py`, `scripts/build_collections.py` | Computational pages and collection entry points |
+| `scripts/build_site.py` | Shared templates and source-specific browser tracks |
+| `scripts/build_batter_browser.py`, `scripts/build_collections.py` | Browser registries, homepage, directories and shared genome shells |
 | `jbrowse-plugin/src/plugin.js` | Track glyphs, signal scaling and embedded-browser controls |
 | `bted_pipeline/` | Experimental-data normalization and validation |
-| `database/` | Schema, ordered migrations and reviewed corrections |
+| `database/` | Local schema, historical migrations and reviewed corrections |
 | `data/` | Source evidence, fixed-file manifests and experimental releases |
 | `tests/` | Regression tests; fixtures are not production seed data |
 | `dist/` | Generated files and local build inputs; ignored by Git |
@@ -33,8 +33,8 @@ Data-processing entry points and manuscript workflow availability are documented
 
 ## Queries and interaction
 
-Collection directories default to 25-row server pages. The experimental directory requests up to 100 references and reuses a complete response for local filtering, sorting and 25-row pagination for 60 seconds; larger collections remain server-paged. Homepage search submits three-row previews without menu aggregates. Pagination and sorting reuse menus for the same filter scope, while exact counts share a versioned scope cache. Collection versions, page size and facet mode isolate response caches; release pointers have a 60-second edge cache.
+Each collection uses one directory and a shared genome template. Experimental and GTDB URLs use assembly accessions. GEM URLs use OTU IDs, resolved by generated shards. Never create a new HTML page for a genome.
 
-Genome source filtering is offered only for GEM. All collections sort through table-header buttons, including on narrow screens where the table scrolls horizontally. Sorting retains the same D1 fields and cached-result behavior.
+The UI shows ten rows per page. Experimental results can be filtered locally when a complete response fits in 100 rows. GTDB and GEM use server-side pagination. Search previews request three matches per collection.
 
 See [D1 query costs](D1_METADATA.md), [metadata contracts](GENOME_METADATA.md) and [browser behavior](browser-controls.md).

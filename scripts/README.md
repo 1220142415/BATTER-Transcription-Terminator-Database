@@ -8,9 +8,9 @@ workflows that still live in local batches and are absent from a public clone.
 
 | Purpose | Code |
 |---|---|
-| Assemble Pages or Worker assets | [stage_site.py](stage_site.py) |
-| Generate experimental pages | [build_site.py](build_site.py) |
-| Generate computational pages and collections | [build_batter_browser.py](build_batter_browser.py), [build_collections.py](build_collections.py) |
+| Stage and validate the Worker site (`--published`) | [stage_site.py](stage_site.py) |
+| Prepare browser tracks and shared page templates | [build_site.py](build_site.py) |
+| Generate browser registries and collection pages | [build_batter_browser.py](build_batter_browser.py), [build_collections.py](build_collections.py) |
 | Refresh static homepage counts and density histograms | [build_home_statistics.py](build_home_statistics.py) |
 | Prepare browser inputs and JBrowse package | [prepare_batter_browser.py](prepare_batter_browser.py), [build_jbrowse_release.py](build_jbrowse_release.py) |
 | Prepare reference files and asset allowlist | [prepare_reference.py](prepare_reference.py), [build_reference_contig_registry.py](build_reference_contig_registry.py), [build_asset_manifest.py](build_asset_manifest.py) |
@@ -26,25 +26,12 @@ tracks. `stage_site.py` packages it as `assets/experimental-endpoint-counts.json
 matching registered inputs can then build track counts without scanning D1
 endpoint records. See the deployment guide for input matching and updates.
 
-To update the Contact page, edit `site/config/lab-resources.json` and rebuild.
-Contact is currently withheld: `CONTACT_ENABLED = False` in `build_site.py`
-omits the page and its header/footer links. Enable it only when publishing Contact.
-Each resource has a name, type, description, optional publication label and HTTPS
-URL. Set `lab.email` to the approved public support address to enable the email
-copy and dataset-submission actions. An empty address leaves the laboratory
-website and GitHub Issues available. Header and favicon share
-`site/assets/favicon.svg`, the blue signal peak with a `3′` label. The same SVG
-hides its small label below 21px. The shared theme is defined at the start of
-`site/css/style.css`: `--accent*`, `--text-*`, `--bg-*` and `--border-subtle`.
-Phylum colors use the separate `--chart-*` variables; strand colors retain their
-scientific meaning and are independent of the site theme.
-`--font-sans` controls the Arial/Helvetica body and chart typography;
-`--font-mono` controls numbers, coordinates and identifiers.
-
 ## Experimental data and metadata
 
 | Purpose | Code |
 |---|---|
+| Initialize the empty local schema | [init_database.py](init_database.py) |
+| Validate publication, assembly and homepage counts | [export_experimental_metadata.py](export_experimental_metadata.py) |
 | Build the frozen v0.4.0 experimental release | [build_experimental_release.py](build_experimental_release.py) |
 | Shared release parsing and file definitions | [release_tables.py](release_tables.py), [experimental_release_common.py](experimental_release_common.py), [bted_pipeline](../bted_pipeline/__init__.py) |
 | Prepare an experimental bundle and D1 catalogue | [prepare_experimental_bundle.py](prepare_experimental_bundle.py), [experimental_d1.py](experimental_d1.py), [generate_bted_d1.py](generate_bted_d1.py) |
@@ -102,17 +89,4 @@ Remote audits can consume network or database resources; choose the bounded
 operation documented by its task. Repository layout/link checks and the code
 inventory are local checks.
 
-## One maintained implementation
-
-Current entry points use task names rather than software-version suffixes.
-`stage_site.py` builds the current website; `prepare_experimental_bundle.py`
-prepares its frozen experimental input component. Superseded website builders,
-old-format importers and duplicate asset utilities have been removed.
-
-[archived_release_inputs.py](archived_release_inputs.py) retains the input adapter
-used by the reference-contig provenance builder. Immutable scientific archives
-and source-format identifiers remain necessary to trace the current data.
-
-Keep durable batch inputs, SQL bundles, SQLite copies and receipts under
-`_workspace/outputs/<batch>/`. Small reviewed corrections belong in
-`database/changes/`; applying them requires the current [database procedure](../database/README.md).
+Use the [database guide](../database/README.md) for current changes. Initial importers and recovery tools require their original inputs; they are not part of the website build.

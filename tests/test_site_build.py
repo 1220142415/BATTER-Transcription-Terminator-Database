@@ -265,26 +265,7 @@ class V04SiteBuildTests(unittest.TestCase):
                 navigation = re.search(r'<nav class="collection-nav".*?</nav>', directory).group(0)
                 self.assertEqual(re.findall(r'href="([^"]+)"', navigation), ["experimental", "gtdb", "gem"])
 
-    def test_home_counts_cover_all_datasets_without_counting_audit_only_records(self) -> None:
-        records = [["GCF_1", *([""] * 4), 2, 20, 3, 30, "matched", 10, ""],
-                   ["GCF_2", *([""] * 4), 1, 10, 0, 0, "matched", 20, ""]]
-        content = build_site.home_content([{"assembly": "GCF_1", "metadata_rows": [
-            {"pmid": "1", "release_status": "published_standardized", "record_count_number": 3},
-            {"pmid": "1", "release_status": "published_standardized", "record_count_number": 4},
-            {"pmid": "2", "release_status": "audit_only", "record_count_number": 100},
-        ]}, {"assembly": "GCF_3", "metadata_rows": [
-            {"pmid": "2", "release_status": "audit_only", "record_count_number": 100},
-            {"pmid": "3", "release_status": "published", "record_count_number": 0},
-        ]}], records)
-        self.assertIn("3</strong><span>Catalog genomes", content)
-        self.assertIn("30</strong><span>Predicted terminators", content)
-        self.assertIn("6</strong><span>Putative terminators", content)
-        self.assertIn("1</strong><span>Genomes with experimental data", content)
-        self.assertIn("1</strong><span>Source publications", content)
-        self.assertIn("7</strong><span>transcript 3′-end records", content)
-        self.assertNotIn("107</strong>", content)
-
-    def test_genome_site_combines_evidence_browser_downloads_and_legacy_redirects(self) -> None:
+    def test_frozen_release_templates_and_browser_registries(self) -> None:
         with temporary_directory() as temp:
             release_root, rows = create_release(temp / "release")
             _, release_files = build_site.read_release(release_root)
@@ -315,7 +296,6 @@ class V04SiteBuildTests(unittest.TestCase):
                 computational_genomes=json.loads((ROOT / "data/registry/batter-browser.json").read_text(encoding="utf-8"))["genomes"],
             )
 
-            landing = (site / "index.html").read_text(encoding="utf-8")
             home = (site / "genomes.html").read_text(encoding="utf-8")
             genome = (site / "genomes/GCF_000012525.1.html").read_text(encoding="utf-8")
             notes = (site / "data-notes.html").read_text(encoding="utf-8")
@@ -360,7 +340,7 @@ class V04SiteBuildTests(unittest.TestCase):
             self.assertIn('More Resources from Our Lab', contact)
             self.assertIn('https://rapptor.xulab.science/', contact)
             self.assertNotIn('mailto:', contact)  # No unconfirmed public email.
-            for generated in (landing, home, genome, notes, usage):
+            for generated in (home, genome, notes, usage):
                 self.assertNotIn('contact.html', generated)
             self.assertIn('data-usage-state="loading"', usage)
             self.assertNotIn('id="usage-views">0', usage)
@@ -374,14 +354,6 @@ class V04SiteBuildTests(unittest.TestCase):
             self.assertIn('<h2>1. Data types</h2>', notes)
             self.assertIn('<a href="#data-types">Data types</a>', notes)
             self.assertIn("GCF_000012525.1", home)
-            self.assertIn("3</strong><span>transcript 3′-end records", landing)
-            self.assertIn("1</strong><span>Source publications", landing)
-            self.assertIn("42,904</strong><span>Catalog genomes", landing)
-            self.assertIn("122,044,629</strong><span>Predicted terminators", landing)
-            self.assertIn("https://doi.org/10.1186/s40168-026-02454-1", landing)
-            self.assertNotIn("https://github.com/xu-research-lab/BATTER", landing)
-            self.assertNotIn("data-genome-search-form", landing)
-            self.assertIn('href="genomes.html"', landing)
             self.assertIn('class="genome-directory-table"', home)
             self.assertIn('class="genome-taxonomy-panel"', home)
             for rank in ("phylum", "class", "order", "family", "genus", "species"):
@@ -476,37 +448,14 @@ class V04SiteBuildTests(unittest.TestCase):
             self.assertFalse((site / "records").exists())
 
             (site / "assets").mkdir(exist_ok=True)
-            # This fixture deliberately differs from the deployed D1 directory.
-            with patch('build_genome_directory.apply_binding'):
-                build_batter_browser.build(site)
-            generic = (site / "genomes/genome.html").read_text(encoding="utf-8")
-            self.assertNotIn('class="section-nav"', generic)
-            self.assertIn('data-batter-taxonomy', generic)
-            self.assertIn('data-batter-downloads', generic)
-            combined = (site / "genomes.html").read_text(encoding="utf-8")
-            self.assertEqual(len(re.findall(r'<th[ >]', combined)), 7)
-            self.assertEqual(len(re.findall(r'<td[ >]', combined)), 7)
-            self.assertIn('<th>3′-end data</th>', combined)
-            self.assertNotIn('data-sort="endpoints"', combined)
-            self.assertNotIn('>Predicted</button>', combined)
-            self.assertNotIn('>Putative terminators</button>', combined)
-            catalogue = json.loads((site / "assets/batter-browser.json").read_text(encoding="utf-8"))
-            self.assertIn(f'data-genome-catalogue="api/batter-catalogue?revision={catalogue["revision"]}&amp;annotation=', combined)
-            self.assertIn('&amp;v=1"', combined)
+            build_batter_browser.build(site, ["GCF_000012525.1"])
+            catalogue = json.loads((site / "assets/batter-browser.json").read_bytes())
+            registry = json.loads((site / "assets/genome-browsers.json").read_bytes())
+            self.assertEqual(registry["experimental"], {"GCF_000012525.1": "/jbrowse/assemblies/GCF_000012525.1.config.json"})
+            self.assertEqual(registry["revision"], catalogue["revision"])
             self.assertEqual(catalogue["columns"][12], "source_collection")
-            self.assertEqual(next(row[12] for row in catalogue["genomes"] if row[0] == "2228664028"), "IMG")
             self.assertEqual(catalogue["reference_sizes"]["GCF_000012525.1"], [2742269, 2])
-            self.assertIn('Genomes by phylum', (site / "index.html").read_text(encoding="utf-8"))
-            # A combined page must not reintroduce the computational file buttons.
-            with patch('build_batter_browser.read_browser_catalogue', return_value=(
-                {"revision": catalogue["revision"], "genomes": [["GCF_000012525.1", *([""] * 10), "p__Test"]]},
-                {"genomes": {}},
-            )), patch('build_genome_directory.apply_binding'):
-                build_batter_browser.build(site)
-            mixed = (site / "genomes/GCF_000012525.1.html").read_text(encoding="utf-8")
-            self.assertIn('data-batter-genome', mixed)
-            self.assertNotIn('data-batter-downloads', mixed)
-            self.assertNotIn('Prediction and augmentation / Rfam files', mixed)
+            self.assertFalse((site / "genomes/genome.html").exists())
 
     def test_signal_context_links_samples_without_relabeling_endpoint_conditions(self) -> None:
         contexts = {row['source_id']: row for row in build_site.read_tsv(
@@ -587,24 +536,6 @@ class V04SiteBuildTests(unittest.TestCase):
         self.assertIn('OTU 11 · Rfam 5', content)
         self.assertNotIn('155', content)
         self.assertNotIn('without deduplicating shared sites', content)
-
-    def test_home_phyla_deduplicate_assemblies_and_keep_unclassified(self) -> None:
-        records = [[f"GCF_{i}", *([""] * 10), f"p__Group{i}"] for i in range(10)]
-        records += [["GCF_UNKNOWN", *([""] * 10), "d__Bacteria;p__"]]
-        chart = build_batter_browser.phylum_content(records, {"GCF_0": "Group1", "GCF_EXPERIMENT": "Group1"})
-        self.assertIn('11 genomes with recorded phylum', chart)
-        self.assertIn('phylum=Group1', chart)
-        self.assertIn('<strong>3</strong>', chart)
-        self.assertEqual(chart.count('class="home-phylum-row"'), 9)
-        self.assertIn('<span>Other phyla</span>', chart)
-        self.assertNotIn('phylum=Other', chart)
-        self.assertEqual(sum(int(value.replace(',', '')) for value in re.findall(r'<strong>([\d,]+)</strong>', chart)), 11)
-        self.assertNotIn('Unclassified', chart)
-        self.assertNotIn('phylum=Unclassified', chart)
-        self.assertIn('width:100.00%', chart)
-        small_chart = build_batter_browser.phylum_content(records[:3], {})
-        self.assertNotIn('<span>Other phyla</span>', small_chart)
-        self.assertEqual(sum(int(value) for value in re.findall(r'<strong>(\d+)</strong>', small_chart)), 3)
 
     def test_taxonomy_requires_an_entry_for_each_genome(self) -> None:
         with temporary_directory() as temp:

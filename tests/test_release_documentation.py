@@ -43,15 +43,13 @@ class ReleaseDocumentationTests(unittest.TestCase):
         self.assertNotIn("docs/releases/v0.3.0.md", readme)
 
 
-    def test_cloudflare_is_production_and_pages_deployment_is_opt_in(self) -> None:
-        pages = (ROOT / ".github/workflows/pages.yml").read_text(encoding="utf-8")
+    def test_ci_validates_worker_without_publishing(self) -> None:
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn("  workflow_dispatch:", pages)
-        self.assertNotIn("  push:", pages)
         self.assertIn("  push:", ci)
         self.assertIn("  pull_request:", ci)
-        self.assertIn("--mode pages", ci)
-        self.assertIn("--mode worker", ci)
+        self.assertIn("scripts/stage_site.py --published", ci)
+        self.assertNotIn("wrangler deploy", ci)
+        self.assertNotIn("deploy-pages", ci)
 
 
 if __name__ == "__main__":

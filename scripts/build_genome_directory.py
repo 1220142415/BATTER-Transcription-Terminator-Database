@@ -7,7 +7,6 @@ import sqlite3
 import unicodedata
 from collections import Counter
 from html.parser import HTMLParser
-from html import escape
 from pathlib import Path
 
 from build_site import TAXONOMY_RANKS, load_reference_sizes
@@ -172,31 +171,13 @@ def build(site, output):
     result = dict(version=version, reference_revision=revision, annotation_revision=annotation, summary=summary,
                   sqlite_bytes=local_path.stat().st_size, first_page_plan=plan, files=['000-schema.sql', *chunks, '999-ready.sql'])
     (output / 'manifest.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
-    apply_binding(site, result)
     print(json.dumps({k: result[k] for k in ('version', 'sqlite_bytes', 'first_page_plan')}, indent=2))
     return result
 
 
-def apply_binding(site, result):
-    revision, annotation, rows = directory_rows(site)
-    version = hashlib.sha256(('directory-v4:' + revision + annotation + compact(rows)).encode()).hexdigest()[:24]
-    if version != result['version']:
-        raise ValueError('Directory inputs changed: rebuild and verify the D1 projection before publishing')
-    summary = result['summary']
-    (site / 'assets/genome-directory.json').write_text(compact({k: result[k] for k in ('version', 'reference_revision', 'annotation_revision')}), encoding='utf-8')
-    path = site / 'genomes.html'
-    html = path.read_text(encoding='utf-8')
-    html = re.sub(r' data-genome-catalogue="[^"]*"', '', html)
-    html = re.sub(r' data-genome-pages="[^"]*"', '', html)
-    html = html.replace('data-genome-search-form inert>', f'data-genome-search-form data-genome-pages="api/genome-directory?v={version}" inert>')
-    for selector, values, label in [('data-genome-source-filter', summary['sources'], 'All sources'), ('data-taxonomy-rank="phylum"', summary['phyla'], 'All')]:
-        html = re.sub(r'(<select ' + re.escape(selector) + r'>).*?(</select>)', lambda match: match[1] + f'<option value="">{label}</option>' + ''.join(f'<option value="{escape(value, quote=True)}">{escape(value)}</option>' for value in values) + match[2], html, count=1, flags=re.S)
-    path.write_text(html, encoding='utf-8')
-
-
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--site', type=Path, default=ROOT / 'dist/worker-site')
+    parser.add_argument('--site', type=Path, required=True, help='Offline input containing genomes.html and both browser registries')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     build(args.site, args.output)
