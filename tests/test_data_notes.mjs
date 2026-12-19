@@ -69,8 +69,8 @@ test("Data notes presents curation as a workflow and cites the original assays",
   const notes = readFileSync(new URL("../site/data-notes.html", import.meta.url), "utf8");
   const curation = notes.split('<section id="curation">')[1].split('</section>')[0];
   assert(curation.includes('<figure class="curation-figure"'));
-  assert(curation.includes('retained as separate datasets'));
-  assert(curation.includes('related datasets noted in the metadata table'));
+  assert(!curation.includes('shared sequencing data'));
+  assert(!curation.includes('cross-dataset totals'));
   assert(!curation.includes('<details'));
   assert(!curation.includes('Workflow details'));
   const graph = readFileSync(new URL('../site/assets/curation-flow.js', import.meta.url), 'utf8');
