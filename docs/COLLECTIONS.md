@@ -98,27 +98,19 @@ The output must agree with the saved collection totals and phylum counts before
 the site builder accepts it. GTDB/GEM densities are prediction records divided
 by each assembly's recorded length in Mb. Each valid genome has equal weight.
 
-Experimental browsing excludes original study assemblies with active coordinate
-projections. Directory and homepage searches use `reference_status=unified`;
-original detail URLs and file registrations remain accessible. The homepage
-snapshot's `browse` view counts only visible assemblies for composition and
-length statistics. Source-record, publication and scientific-file totals retain
-their full inventory scope. Directory summary counts reuse the existing
-experimental directory response without another query. Unscoped API requests
-retain the complete inventory. `dataset.sortEndpoints` and `filterData.endpoints`
-use the same total as `study_view.record_count` on the detail page. This total
-combines `dataset.nativeEndpoints` and `dataset.projectedEndpoints`. Sum only
-the former across all references to reproduce the source inventory. The same
-projection groups contribute to sequencing filters, PMID search and ordering
-before pagination. Study cards describe the reviewed selection of records, not
-a mechanism assigned to each endpoint. Projected studies retain the scope of
-the original publication and reference.
+Experimental browsing, search, downloads and statistics use unified references.
+The public directory excludes projection-source assemblies before filtering,
+sorting and pagination. Their original files remain registered without separate
+experimental pages. Each row's `dataset.sortEndpoints` and `filterData.endpoints`
+match the detail page's `study_view.record_count` and the sum of the assembly's
+TSV records. The snapshot aggregates those same directory rows by phylum.
+
 The median and a 20-bin histogram are computed locally; bins span that phylum's
 minimum to maximum, with the maximum included in the final bin. Constant-density
 groups use one bin. Zero predictions are included; missing or nonpositive lengths
 are excluded from density statistics while their genomes remain in totals.
 The compact plot shows genome counts and density units. Experimental tables
-retain source-record counts. The snapshot contains aggregates only.
+show the sum of publication-level site counts. The snapshot contains aggregates only.
 
 The homepage has one Collections section with Experimental, GTDB and GEM tabs.
 Its summary reports assemblies and phyla, plus publication/species coverage and
@@ -140,9 +132,11 @@ not the original database of every genome.
 ## Experimental membership
 
 The current logical directory `202610310000000000000005`, using storage
-`202610220000000000000006`, contains **35** experimental references with
-96,117 source records, 78,767 unique original-reference endpoints and 400,681
-predicted regions. These are separate counting units.
+`202610220000000000000006`, publishes **29** unified references from 36
+publications. The 48 publication–assembly pairs contribute 90,154 records.
+Counting identical positions on the same reference, contig and strand once
+across publications gives 72,187 sites. The same references contain 358,972
+predicted terminators.
 
 The frozen source S002 (PMID `38030608`) remains metadata-only. Its assembly,
 `GCF_000005845.2`, now has accepted endpoint data from later sources and is a
@@ -150,26 +144,14 @@ current experimental member. Source-level audit status must not be used to
 exclude an assembly that has other accepted sources. The retained reference
 registry is still an online dependency for legacy source/reference URLs.
 
-The directory displays 31 unified references. The four linked original
-references retain 6,846 records. Of these, 6,426 have accepted projections onto
-three unified references and 420 remain available only in the original coordinate
-systems. The unified view contains 89,271 native records plus those 6,426 projections.
-Original-reference records and files remain available.
+Original files and coordinate mappings are retained for provenance.
 Signals retain their original references; Primary classification of projected
 endpoints uses the target reference. See [current release](releases/current.md).
 
 All three directories default to ascending Genome ID order. Experimental and
 GTDB use the existing index on their standard NCBI accessions; GEM uses natural
 accession keys. This avoids mixing raw and naturalized keys from older imports.
-Experimental projection-source assemblies are labelled
-**Original study assembly**: their original-coordinate records and signals are
-retained alongside coordinate-converted views on linked reference assemblies.
-They remain after other results before pagination, including explicit column
-sorts; the selected sort applies within each group. This label describes their
-role in BTED, not an external archive or assembly retirement status.
-Detail-page reference notices and coordinate-converted reference links are
-shown only for these three original study assemblies. Other detail pages omit
-generic related-assembly notices. Prediction methods remain available in data
+Prediction methods remain available in data
 descriptions rather than badges beneath the headline counts.
 
 Query caching and D1 costs are described in [D1 metadata](D1_METADATA.md).

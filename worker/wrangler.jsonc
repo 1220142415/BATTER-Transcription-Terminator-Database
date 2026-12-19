@@ -24,7 +24,7 @@
     "BTED_API_BROWSER_GUARD": "off",
     "BTED_RUNTIME_FIELDS": "on",
     "BTED_D1_ONLY": "on",
-    "BTED_COLLECTION_REVISION": "canonical-routes-20261219",
+    "BTED_COLLECTION_REVISION": "unified-counts-20261219",
     "BTED_STUDY_COUNTS": {
       "GCF_000012525.1:42148773": {"raw":1061,"unique":544},
       "GCF_000277735.2:42156950": {"raw":1734,"unique":1190},

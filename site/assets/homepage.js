@@ -96,7 +96,7 @@
     $("[data-composition-legend]").replaceChildren(); $("[data-phylum-more]").hidden = true;
     $("[data-phylum-count]").textContent = "";
     try {
-      const data = snapshot.phyla[active].browse || snapshot.phyla[active];
+      const data = snapshot.phyla[active];
       phyla = data.rows.map(row => ({...row, length: row.assembly_length.median_bp,
         annotations: active === "experimental" ? row.endpoints : row.density?.median ?? null}));
       const recorded = data.rows.filter(row => row.phylum).length;

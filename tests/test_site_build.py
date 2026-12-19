@@ -249,7 +249,7 @@ class V04SiteBuildTests(unittest.TestCase):
             for collection in ("gtdb", "experimental", "gem"):
                 self.assertIn(f'data-phylum-tab="{collection}"', home)
                 directory = (site / f"{collection}.html").read_text(encoding="utf-8")
-                self.assertIn('<th>3′-end data</th>', directory)
+                self.assertIn('<th>Predicted terminators</th>' if collection == 'gtdb' else '<th>3′-end data</th>', directory)
                 self.assertNotIn('data-live-taxonomy', directory)
                 self.assertNotIn('Taxonomy ·', directory)
                 self.assertIn('data-clear-search', directory)

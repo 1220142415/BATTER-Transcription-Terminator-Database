@@ -297,9 +297,12 @@ test('experimental views include only active mapped records before filtering, so
     assert.deepEqual(a.sequencingTechnologies,['Rend-seq','SEnd-seq']);
     assert.equal(b.dataset.sortEndpoints,'6');
     assert.deepEqual(unified.facets.assay,['Rend-seq','SEnd-seq','Term-seq']);
-    assert.equal((await get({dataset:'experimental'})).total,6);
-    assert.equal((await get({reference_status:'original',assay:'SEnd-seq'})).total,0);
-    assert.equal((await get({reference_status:'original'})).rows.reduce((n,r)=>n+r.filterData.endpoints,0),11);
+    assert.equal((await get({dataset:'experimental'})).total,4);
+    assert.equal((await get()).total,4);
+    assert.deepEqual(unified.facets.reference_status,['unified']);
+    const hidden = await worker.fetch(new Request('https://test/api/collections/experimental/directory?v='+version+'&reference_status=original'),env);
+    assert.equal(hidden.status,400);
+    assert.equal((await worker.fetch(new Request('https://test/experimental/E'),env)).status,404);
     const js = readFileSync(new URL('../site/assets/genome-index.js',import.meta.url),'utf8');
     const client = {taxonomy:[],sortField:'endpoints',pageSize:3};
     runInNewContext(js.slice(js.indexOf('function filterExperimental('),js.indexOf('    function restoreMenu(')),client);

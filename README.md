@@ -8,11 +8,11 @@ BTED provides bacterial RNA 3′-end records from published studies, BATTER mode
 
 | Collection | Available data | Classification |
 |---|---|---|
-| [Experimental 3′ ends](https://bted.xulab.science/experimental) | 29 unified and 3 original references; 91,450 source records, 74,193 unique endpoints and 387,507 predicted regions | NCBI Taxonomy and supplementary GTDB R207.0 classifications where available |
+| [Experimental 3′ ends](https://bted.xulab.science/experimental) | 29 unified references; 90,154 records, 72,187 unique endpoints and 358,972 predicted regions | NCBI Taxonomy and supplementary GTDB R207.0 classifications where available |
 | [GTDB](https://bted.xulab.science/gtdb) | 62,291 / 62,291 assemblies; 182,571,570 predicted regions | GTDB R207.0 (2022) |
 | [GEM](https://bted.xulab.science/gem) | 42,904 genomes; 122,039,507 predicted regions, with augmentation/Rfam regions where available | GTDB R89 (GEM) |
 
-Counts follow the saved [December 18, 2026 release record](docs/releases/current.md) and are reported separately for each collection. Genomes may occur in more than one collection. The experimental total counts source records, including records from different studies at the same position. Coordinate projections provide alternative views of existing observations and do not add source records.
+Counts follow the saved [December 19, 2026 release record](docs/releases/current.md) and are reported separately for each collection. Genomes may occur in more than one collection. The experimental total sums distinct sites per publication and unified reference. The unique count merges positions on the same contig and strand across publications within each reference.
 
 RNA 3′ ends can result from transcription termination or RNA processing. Experimental records and model predictions are therefore presented as separate evidence types. See [source-specific interpretation](docs/SOURCES.md) and the [BATTER study](https://doi.org/10.1186/s40168-026-02454-1).
 

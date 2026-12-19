@@ -46,7 +46,7 @@
         if (directory) directory.dispatchEvent(new CustomEvent("bted:collection-version", {detail:{version:row.version}}));
         const summary = document.querySelector(`[data-live-collection="${row.collection}"]`);
         if (summary) {
-          const metrics = [[directory?.dataset.genomePrefix === "experimental" ? Number(directory.dataset.browseTotal ?? NaN) : row.browse_total ?? row.total, row.collection === "experimental" ? "genomes" : "assemblies"]];
+          const metrics = [[directory?.dataset.genomePrefix === "experimental" ? Number(directory.dataset.browseTotal ?? row.browse_total ?? row.total) : row.browse_total ?? row.total, row.collection === "experimental" ? "genomes" : "assemblies"]];
           if (row.partial) metrics[0] = [row.total, `of ${format(row.source_genome_count)} input genomes published · Partial release`];
           if (row.collection === "experimental" && row.coverage) metrics.push([row.coverage.publication_count, "publications"], [row.coverage.species_count, "species"]);
           if (row.collection === "experimental") metrics.push([row.feature_totals.endpoints, "transcript 3′-end records"], [row.feature_totals.unique_endpoints, "unique transcript 3′-end records"]);
@@ -55,8 +55,8 @@
           summary.replaceChildren(...metrics.map(([value, label]) => {
             const metric = document.createElement("span"); metric.className = "collection-metric";
             writeMetric(metric, `${Number.isSafeInteger(value) && value >= 0 ? format(value) : "—"} ${label}`);
-            if (label === "transcript 3′-end records") metric.title = "All source records on original coordinates. Projections are not counted again.";
-            if (label === "unique transcript 3′-end records") metric.title = "Distinct original assembly, contig, position and strand combinations.";
+            if (label === "transcript 3′-end records") metric.title = "Distinct sites per publication and reference assembly, summed across publications.";
+            if (label === "unique transcript 3′-end records") metric.title = "Distinct assembly, contig, position and strand combinations across publications.";
             if (label === "publications") metric.title = "Distinct publications across published experimental sources; counted once per PMID.";
             if (label === "species") metric.title = "Distinct NCBI species-level TaxIDs across the experimental references; strains and assembly versions are not counted separately.";
             return metric;

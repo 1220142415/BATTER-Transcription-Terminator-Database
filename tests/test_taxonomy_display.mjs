@@ -102,7 +102,7 @@ test('publication detail uses the standard Term-seq label',()=>{
  for(const useful of ['B31 A3','PMID 37402717']) assert(html.includes(useful),useful);
  assert(!html.includes('Evidence scope'));
 });
-test('download groups expose essential formats, recorded sizes and original-reference context',()=>{
+test('download groups expose essential formats, recorded sizes without projection labels',()=>{
  const html=sandbox.studyDownloadsMarkup([
   {path:'GCF_123.1/metadata.tsv',url:'/metadata.tsv',bytes:0},
   {path:'GCF_123.1/sources/S1/endpoints.gff3.gz',url:'/gff',bytes:12500,source_id:'S1',pmid:'123'},
@@ -110,7 +110,8 @@ test('download groups expose essential formats, recorded sizes and original-refe
   {path:'GCF_123.1/sources/S2/data<.gff3',url:'/unknown',pmid:'456'}]);
  assert.equal((html.match(/class="study-download-group"/g)||[]).length,2);
  assert.equal((html.match(/referrerpolicy="no-referrer"/g)||[]).length,4);
- for(const expected of ['PMID 123','12.5 KB','13.5 KB','0 B','Converted from GCF_111.1','data&lt;.gff3','Size unavailable','3′ ends (GFF3.gz)']) assert(html.includes(expected));
+ assert.doesNotMatch(html,/Converted from|GCF_111\.1/);
+ for(const expected of ['PMID 123','12.5 KB','13.5 KB','0 B','data&lt;.gff3','Size unavailable','3′ ends (GFF3.gz)']) assert(html.includes(expected));
  assert.equal(sandbox.formatBytes(null),'Size unavailable');
  assert.equal(sandbox.formatBytes(-1),'Size unavailable');
  assert.equal(sandbox.formatBytes(1500000),'1.5 MB');

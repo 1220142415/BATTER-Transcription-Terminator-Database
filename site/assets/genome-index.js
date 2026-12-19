@@ -538,19 +538,13 @@
     const tr = document.createElement("tr");
     const gem = form.dataset.genomePrefix === "gem";
     const otu = gem && record[2];
+    const dataLabel = form.dataset.genomePrefix === "gtdb" ? "Predicted terminators" : "3′-end data";
     const href = `${form.dataset.genomePrefix || "genomes"}/${encodeURIComponent(otu || record[0])}`;
-    for (const label of ["Genome ID", gem ? "Collection" : "Genome source", ...(showOrganism ? ["Organism"] : []), "Taxonomy", "Genome size", "3′-end data", ...(filters.some(([field]) => field === "assay") ? ["Sequencing methods"] : []), "Annotation"]) {
+    for (const label of ["Genome ID", gem ? "Collection" : "Genome source", ...(showOrganism ? ["Organism"] : []), "Taxonomy", "Genome size", dataLabel, ...(filters.some(([field]) => field === "assay") ? ["Sequencing methods"] : []), "Annotation"]) {
       const td = document.createElement("td"); td.dataset.label = label;
       if (label === "Genome ID") {
         const link = document.createElement("a"), code = document.createElement("code");
         link.className = "genome-table-name"; link.href = href; code.textContent = otu || record[0]; link.append(code); td.append(link);
-        if (row.referenceStatus?.status === "original") {
-          const badge = document.createElement("span");
-          badge.className = `reference-status reference-status-${row.referenceStatus.status}`;
-          badge.textContent = window.BTEDExperimentalAssemblies?.referenceLabel(row.referenceStatus.status) || "";
-          badge.title = window.BTEDExperimentalAssemblies?.referenceNote || "";
-          td.append(badge);
-        }
         if (otu && /^GC[AF]_\d+\.\d+$/.test(record[0])) {
           const accession = document.createElement("small");
           accession.textContent = record[0]; td.append(accession);
@@ -580,7 +574,7 @@
         } else td.append(phylum, genus);
       } else if (label === "Genome size") {
         td.dataset.referenceSize = ""; referenceSize(td, row);
-      } else if (label === "3′-end data") {
+      } else if (label === dataLabel) {
         const counts = document.createElement("div"); counts.className = "genome-data-counts";
         for (const [type, field, text, title] of [["experimental", "endpoints", "transcript 3′-end records", "Study-reported transcript 3′-end records"], ["prediction", "predictions", "Predicted terminators", "Terminator regions predicted by BATTER"], ["training", "training", "Putative terminators", "BATTER training candidates (OTU-derived and Rfam-derived spans); excludes sequence context windows"]]) {
           if (!Number(row.dataset[`sort${field[0].toUpperCase()}${field.slice(1)}`])) continue;

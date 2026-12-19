@@ -181,6 +181,8 @@ test("download formats, bulk downloads and robots policy stay consistent", () =>
   const ids = values("assembly");
   const collection = JSON.parse(registry("home_statistics.json")).collections.find(c => c.collection === "experimental");
   assert.equal(ids.size, collection.browse_total);
+  assert.equal(rows.reduce((n,row)=>n+Number(row.split('\t')[9]),0), collection.feature_totals.endpoints);
+  assert.equal(rows.find(row=>row.startsWith('40524956\t')).split('\t')[columns.indexOf('related_dataset')], '');
   assert.equal(values("pmid").size, collection.coverage.publication_count);
   assert(files.includes('href="assets/experimental-publications.tsv" download'));
   const [paperHeader, ...papers] = registry("experimental-publications.tsv").trimEnd().split(/\r?\n/);

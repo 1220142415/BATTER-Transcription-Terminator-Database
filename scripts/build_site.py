@@ -354,7 +354,7 @@ def load_reference_sizes() -> dict[str, list[int]]:
 
 
 def data_sort_header(fields):
-    return '<th>3′-end data</th>'
+    return '<th>Predicted terminators</th>' if fields == ('predictions',) else '<th>3′-end data</th>'
 
 
 def index_content(genomes: list[dict[str, object]], asset_map: dict[str, dict[str, object]], taxonomy: dict[str, dict[str, str]], *, data_sorts=("endpoints",), source_filter=True, sequencing_filter=False, show_organism=True, compact=False) -> str:
@@ -516,7 +516,6 @@ def genome_content(
 <p class="browser-share-status" data-browser-status role="status">Loading browser…</p><p class="browser-share-status" data-share-status role="status"></p><input class="browser-share-manual" data-share-manual readonly hidden aria-label="Share link">
 <iframe data-browser-frame data-config="{esc(config)}" title="{esc(assembly)} genome browser" loading="lazy" referrerpolicy="no-referrer"></iframe></section>
 <section class="genome-overview" data-experimental-overview aria-label="Genome overview"></section>
-<section class="genome-downloads" data-reference-projections hidden></section>
 <section class="genome-studies" id="genome-studies"><div class="section-heading"><h2>Studies</h2><a class="text-link" href="#genome-downloads">Downloads ↓</a></div>
 <p data-study-load-status role="status" aria-live="polite"></p><button class="button" type="button" data-retry-studies hidden>Retry</button><div data-study-cards aria-busy="true"></div></section>
 <section class="study-download-panel" id="genome-downloads" aria-labelledby="study-downloads-heading"><div class="section-heading"><div><h2 id="study-downloads-heading">Downloads</h2><p class="muted" data-download-summary></p></div><button class="button primary" type="button" data-download-genome-package aria-label="Download study data as ZIP" disabled>Download ZIP ↓</button></div>

@@ -488,6 +488,10 @@ async function curatePage(data, env) {
     const entry = env.BTED_STUDY_COUNTS?.[data.assembly.accession + ":" + pmid];
     if (entry?.raw === raw) data.publication_counts[pmid] = entry.unique;
   }
+  if (data.study_view && !table.original) {
+    data.study_view.record_count = [...counts].reduce((n, [pmid, raw]) => n + (data.publication_counts[pmid] ?? raw), 0);
+    data.study_view.study_count = counts.size;
+  }
   const lines = [table.header];
   for (const [pmid, row] of table.rows) {
     if (!table.original) { lines.push(row.line); continue; }
@@ -591,11 +595,9 @@ async function addProjectionTracks(config, request, env, accession) {
       metadata:{source_ids:group.source_ids,record_count:group.unique_count,source_record_count:group.record_count,
         reference_origin:"projected",original_assembly:group.source_assembly,btedContigCounts:group.contig_counts,btedDownloads:downloads,
         btedAbout:{kind:"endpoint",assembly:accession,pmid:group.pmid,assay:displaySequencingMethod(group.assay),
-          record_count:group.unique_count,reference:group.source_assembly,
+          record_count:group.unique_count,reference:accession,
           pubmed_url:`https://pubmed.ncbi.nlm.nih.gov/${group.pmid}/`,
-          evidence:"Experimental transcript 3′ ends mapped to this reference",
-          explanation:`Mapped from ${group.source_assembly}. Original coordinates and source records remain available.`,
-          limitations:"Coordinate projection; this is not an additional experiment on the target reference."}}};
+          evidence:"Experimental transcript 3′ ends"}}};
     config.tracks.push(track);
     for (const view of config.defaultSession?.views || []) view.tracks.push({id:id+"_view",type:"FeatureTrack",configuration:id,
       displays:[{id:id+"_view_display",type:"LinearBasicDisplay",configuration:track.displays[0].displayId}]});
@@ -2319,6 +2321,10 @@ async function genomeDirectory(request, env, ctx, collection) {
     const summary = JSON.parse(pin.summary_json);
     if (query.assay && collection !== "experimental") return json({ error: "invalid_directory_query" }, 400, { "cache-control": "no-store" });
     if (query.reference_status && (collection !== "experimental" || env.BTED_REFERENCE_PROJECTIONS !== "on")) return json({error:"invalid_directory_query"},400);
+    if (collection === "experimental" && env.BTED_REFERENCE_PROJECTIONS === "on") {
+      if (query.reference_status === "original") return json({error:"invalid_directory_query"},400);
+      query.reference_status = "unified";
+    }
     if (query.source && !summary.sources.includes(query.source)) return json({ error: "invalid_directory_query" }, 400, { "cache-control": "no-store" });
     const storageVersion = summary.storage_version || query.v;
     const criteria = Object.fromEntries(["source", "genome_type", "annotation", "dataset", "assay", "reference_status", ...DIRECTORY_RANKS, "q"]
@@ -2333,7 +2339,7 @@ async function genomeDirectory(request, env, ctx, collection) {
       : await directoryFacets(request, env, ctx, cacheVersion, storageVersion, summary, criteria, collection);
     const facets = scope.facets;
     const projections = collection === "experimental" ? await referenceProjections(env) : [];
-    if (query.facets !== "0" && collection === "experimental" && env.BTED_REFERENCE_PROJECTIONS === "on") facets.reference_status = ["unified","original"];
+    if (query.facets !== "0" && collection === "experimental" && env.BTED_REFERENCE_PROJECTIONS === "on") facets.reference_status = ["unified"];
     const total = knownCount ?? (await directoryCachedValue(request, env, ctx, cacheVersion, "count", criteria, () =>
       scope.total !== null ? {total: scope.total} : env.BTED_DB.prepare(`SELECT COUNT(*) AS total FROM ${from} WHERE ${condition}`).bind(...binds).first(), collection === "experimental" ? 60 : 604800)).total;
     const page = Math.max(1, Math.min(query.page, Math.ceil(total / query.page_size)));
@@ -2430,7 +2436,8 @@ async function collectionSummary(env, request, ctx) {
         taxonomy_system: row.taxonomy_system, taxonomy_version: row.taxonomy_version,
         description: row.description, total: summary.total, source_genome_count: row.source_genome_count,
         partial: Boolean(row.partial), feature_totals: summary.feature_totals, phylum_counts: phylumCounts,
-        ...(summary.coverage ? { coverage: summary.coverage } : {}) };
+        ...(summary.coverage ? { coverage: summary.coverage } : {}),
+        ...(key === "experimental" ? summary.browse : {}) };
     }));
     return json({ metadata_source: "d1", collections }, 200, { "cache-control": "public, max-age=60", "x-bted-metadata-source": "d1" });
   } catch { return json({ error: "collections_unavailable" }, 503, { "cache-control": "no-store" }); }
@@ -3450,7 +3457,9 @@ async function routeRequest(request, env, ctx) {
           const lookupId = collection === "gem" ? await resolveGemOtu(request, env, rawId) : rawId;
           if (!lookupId) return new Response("Genome not found in this collection.", { status: 404 });
           const release = await collectionRelease(env, collection, request, ctx);
-          const exists = release && await env.BTED_DB.prepare("SELECT genome_id FROM hf_directory_genomes WHERE version=? AND genome_id=?").bind(JSON.parse(release.summary_json).storage_version || release.version, lookupId).first();
+          const visible = collection === "experimental" && env.BTED_REFERENCE_PROJECTIONS === "on"
+            ? " AND NOT EXISTS (SELECT 1 FROM bted_reference_projections WHERE active=1 AND source_accession=genome_id)" : "";
+          const exists = release && await env.BTED_DB.prepare("SELECT genome_id FROM hf_directory_genomes WHERE version=? AND genome_id=?" + visible).bind(JSON.parse(release.summary_json).storage_version || release.version, lookupId).first();
           if (!exists) return new Response("Genome not found in this collection.", { status: 404 });
           const target = new URL(request.url); target.pathname = `/${collection}/genome`;
           assetRequest = new Request(target, request);

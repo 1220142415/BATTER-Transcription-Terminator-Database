@@ -20,7 +20,6 @@
   const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const format = value => Number(value).toLocaleString("en-US");
   const link = (label, href) => /^https:\/\//.test(String(href)) ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(label)}</a>` : esc(label);
-  const referenceLink = id => `<a href="../experimental/${encodeURIComponent(id)}">${esc(id)}</a>`;
   function formatBytes(bytes) {
     if (!Number.isSafeInteger(bytes) || bytes < 0) return "Size unavailable";
     const unit = Math.min(4, Math.floor(Math.log10(Math.max(1, bytes)) / 3));
@@ -48,7 +47,7 @@
         const name = file.path.split("/").pop();
         const type = name.replace(/\.gz$/, "").split(".").pop().toUpperCase() + (name.endsWith(".gz") ? ".gz" : "");
         const fileLabel = name === "metadata.tsv" ? "Source metadata (TSV)" : `Transcript 3′ ends (${type})`;
-        const context = file.original_reference ? `Converted from ${file.original_reference}` : multipleSources ? file.source_id : "";
+        const context = multipleSources && !file.original_reference ? file.source_id : "";
         return `<li class="study-download-row"><div><span class="format-badge">${esc(type)}</span> <span class="download-filename">${name === "metadata.tsv" ? "Source metadata" : "3′ ends"}</span>${context ? `<small>${esc(context)}</small>` : ""}</div><span class="download-size">${formatBytes(file.bytes)}</span><a href="${esc(file.url)}" download="${esc(name)}" referrerpolicy="no-referrer" rel="noreferrer" aria-label="Download ${esc(file.pmid ? `PMID ${file.pmid}` : '')} ${esc(context || '')} ${esc(fileLabel)}">Download</a></li>`;
       }).join("");
       if (label === "Source metadata") return `<ul class="study-metadata-download">${rows}</ul>`;
@@ -140,15 +139,6 @@
     root.dataset.releaseVersion = data.release_version;
     const a = data.assembly, directory = a.directory || {};
     const presentation = window.BTEDExperimentalAssemblies;
-    const projectionPanel = root.querySelector("[data-reference-projections]");
-    if (projectionPanel && data.reference_status) {
-      const views = data.reference_status;
-      projectionPanel.hidden = views.status !== "original" || !views.targets.length;
-      projectionPanel.className = "assembly-related";
-      projectionPanel.innerHTML = views.targets.length
-        ? `<p>Reference assembly: ${views.targets.map(referenceLink).join(" · ")}</p>`
-        : "";
-    }
     const title = presentation?.displayName(assembly, a.organism_name) || a.organism_name || assembly;
     const primaryTaxonomy = a.classifications?.records?.find(r => r.system === a.classifications.default_system && r.taxonomy_version === a.classifications.default_version);
     const displayTitle = title === assembly ? primaryTaxonomy?.species || "" : title;

@@ -11,10 +11,6 @@
   const byAccession = new Map(assemblies.map(([accession, name, strain]) => [accession, { accession, name, strain }]));
 
   window.BTEDExperimentalAssemblies = {
-    referenceLabel(status) {
-      return status === "original" ? "Original study assembly" : "";
-    },
-    referenceNote: "Original study coordinates and complete data are retained here. Coordinate-converted records are also available on the linked reference assembly.",
     displayName(accession, fallback) {
       return byAccession.get(accession)?.name || fallback;
     },

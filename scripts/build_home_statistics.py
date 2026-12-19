@@ -76,27 +76,13 @@ def build_snapshot(collections, directories, captured_at):
     return snapshot
 
 
-def add_experimental_browse(snapshot, records):
-    """Count browsable assemblies without discarding retained source records."""
-    collection = next(row for row in snapshot['collections'] if row['collection'] == 'experimental')
-    if len(records) != collection['total'] or len({row['batter'][0] for row in records}) != len(records):
-        raise ValueError('experimental: complete directory membership is required')
-    if any(row.get('referenceStatus', {}).get('status') not in ('original', 'unified') for row in records):
-        raise ValueError('experimental: reference visibility is missing')
-    visible = [row for row in records if row['referenceStatus']['status'] != 'original']
-    directory = [dict(phylum=row['dataset']['taxonomyPhylum'], size=row.get('referenceSize', [None])[0],
+def experimental_directory(records):
+    """Use only catalogue rows, with the same per-study counts shown on the website."""
+    visible = [row for row in records if row['referenceStatus']['status'] == 'unified']
+    if len({row['batter'][0] for row in visible}) != len(visible):
+        raise ValueError('Duplicate experimental assembly in directory pages')
+    return [dict(phylum=row['dataset']['taxonomyPhylum'], size=row.get('referenceSize', [None])[0],
         **{field: int(row['dataset'][column]) for field, column in [('endpoints', 'sortEndpoints'), ('predictions', 'sortPredictions'), ('training', 'sortTraining')]}) for row in visible]
-    rows = aggregate(directory, False)
-    source_groups = {row['phylum']: row for row in snapshot['phyla']['experimental']['rows']}
-    # Source records and files remain accessible on linked original assemblies.
-    for row in rows:
-        for field in ('endpoints', 'predictions', 'training'):
-            row[field] = source_groups[row['phylum']][field]
-    if set(source_groups) != {row['phylum'] for row in rows}:
-        raise ValueError('experimental: hidden sources require a browsable reference in each phylum')
-    collection['browse_total'] = len(visible)
-    snapshot['phyla']['experimental']['browse'] = dict(rows=rows,
-        assembly_length=length_summary([row['size'] for row in directory if row['size'] and row['size'] > 0]))
 
 
 def main():
@@ -112,12 +98,8 @@ def main():
     directories = {row['collection']: database_rows(getattr(args, row['collection'] + '_db'), row['version']) for row in collections if row['collection'] != 'experimental'}
     pages = json.loads(args.experimental_pages.read_bytes())
     records = [row for page in pages for row in page['rows']]
-    if len({row['batter'][0] for row in records}) != len(records):
-        raise ValueError('Duplicate experimental assembly in directory pages')
-    directories['experimental'] = [dict(phylum=row['dataset']['taxonomyPhylum'], size=row.get('referenceSize', [None])[0],
-        **{field: int(row['dataset'][column]) for field, column in [('endpoints', 'sortEndpoints'), ('predictions', 'sortPredictions'), ('training', 'sortTraining')]}) for row in records]
+    directories['experimental'] = experimental_directory(records)
     snapshot = build_snapshot(collections, directories, args.captured_at)
-    add_experimental_browse(snapshot, records)
     args.output.write_text(json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
     print(json.dumps({key: dict(groups=len(value['rows']), genomes=sum(row['genomes'] for row in value['rows'])) for key, value in snapshot['phyla'].items()}))
 

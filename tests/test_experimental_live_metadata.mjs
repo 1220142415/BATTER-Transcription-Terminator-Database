@@ -273,15 +273,14 @@ test("unified genome TSVs partition the curated bulk table and track archives ex
   const groups = Map.groupBy(lines, line=>line.split('\t')[6]);
   for (const [accession, expected] of groups) {
     const reference_status={status:'unified'};
-    const sources=expected.map(line=>({publication_pmid:line.split('\t')[0],record_count:Number(line.split('\t')[9]),
+    const sources=expected.map(line=>({publication_pmid:line.split('\t')[0],record_count:counts[accession+':'+line.split('\t')[0]]?.raw ?? Number(line.split('\t')[9]),
       release_status:'published_standardized',metadata:{raw_data_accessions:'old'}}));
     const page=await curatePage({assembly:{accession},reference_status,sources,projected_studies:[]},env);
     const published = [header,...expected].map(line=>{
       const fields=line.split('\t'), entry=counts[accession+':'+fields[0]];
       if(entry) {
-        assert.equal(Number(fields[9]),entry.raw);
+        assert.equal(Number(fields[9]),entry.unique);
         assert.equal(page.publication_counts[fields[0]],entry.unique);
-        fields[9]=entry.unique;
       }
       return fields.filter((_,i)=>i!==12).join('\t');
     }).join('\n')+'\n';

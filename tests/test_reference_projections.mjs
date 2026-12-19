@@ -147,13 +147,9 @@ test('extension projection cards retain bibliography and shared context without 
 });
 
 test('detail pages omit reference-status badges and retain projection provenance',()=>{
-  const window={};new Function('window',readFileSync(new URL('../site/assets/experimental-assemblies.js',import.meta.url),'utf8'))(window);
-  assert.equal(window.BTEDExperimentalAssemblies.referenceLabel('unified'),'');
-  assert.equal(window.BTEDExperimentalAssemblies.referenceLabel('original'),'Original study assembly');
-  assert.match(window.BTEDExperimentalAssemblies.referenceNote,/Original study coordinates and complete data/);
   const presentation=readFileSync(new URL('../site/assets/study-metadata.js',import.meta.url),'utf8');
   assert.ok(!presentation.includes('data-reference-status'));
-  assert.ok(presentation.includes('data-reference-projections'));
+  assert.ok(!presentation.includes('data-reference-projections'));
   assert.ok(!presentation.includes('original_only_records'));
   assert.ok(!presentation.includes('Mapped to reference'));
   assert.ok(!presentation.includes('reference-status-unified'));

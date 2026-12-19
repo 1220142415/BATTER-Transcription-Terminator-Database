@@ -1,7 +1,9 @@
 # Current deployment
 
 Production: [BTED](https://bted.xulab.science/). The [Workers origin](https://bted.1052596411.workers.dev/) remains active.
-Updated: **2026-12-19 (Asia/Shanghai)**. Worker `3eaf506e-e104-469c-b7cc-3ce63f3a624c`. Experimental data curation now shows only the workflow diagram. Metadata and counts are unchanged.
+Updated: **2026-12-19 (Asia/Shanghai)**. Worker `d27e9f7b-f892-4866-9e87-be64e56e4264`, plugin v78. The homepage, D1 catalogue and TSV now cover 29 unified references: 90,154 publication-level records, 72,187 distinct sites across publications and 358,972 predicted terminators. All 29 detail totals and TSVs match the catalogue. Three original assembly pages are retired; source files remain registered. Removed the unverified reuse attribution for PMID 40524956, retaining all 2,110 records. The GTDB count column is now “Predicted terminators”.
+
+Previous deployment: **2026-12-19 (Asia/Shanghai)**. Worker `3eaf506e-e104-469c-b7cc-3ce63f3a624c`. Experimental data curation now shows only the workflow diagram. Metadata and counts are unchanged.
 
 Previous deployment: **2026-12-19 (Asia/Shanghai)**. Worker `2ac9a901-1cb0-4860-88c9-46f0b382d8c9`, plugin v78, cache `canonical-routes-20261219`. Aligned `/data-notes` and collection fragment anchors with section headings (`#data-types`, `#downloads`, `#citation`, and `#collections`) and removed retired legacy IDs (`organization`, `files`, `cite`, `evidence`, `methods`, `versions`, and `home-collections-heading`). Live checks passed on both hosts (16/16 routes HTTP 200 with updated anchors and zero retired tokens).
 

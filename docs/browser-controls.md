@@ -35,13 +35,13 @@ Track-header counts cover the current contig and both strands, independent of zo
 
 ## Publication-level endpoint tracks
 
-The experimental directory lists unified references. Original study assemblies remain accessible by direct link. Projected records appear in study cards without a conversion line. Their tracks use the target reference for classification; original coordinates and archive identifiers remain available in the underlying records.
+The experimental directory lists unified references. Superseded experimental assembly pages are not published. Projected records appear in study cards without a conversion line. Their tracks use the target reference for classification; original coordinates and archive identifiers remain available in the underlying records.
 
 Within one reference assembly, sources from the same publication can share one merged experimental endpoint track. Identical coordinates on the same strand are displayed once; distinct publications and continuous signal tracks retain their separate tracks. The merged track keeps the existing style and primary filter.
 
 Projected track headers show the full configured title, including the PMID and sequencing assay. Prediction tracks appear last in each default view; the other tracks retain their relative order.
 
-**Download track data** offers the merged unique-endpoint GFF3 and BED, the original records with their merged-endpoint mapping, and the original source GFF3 files. The GFF3 supports **Visible region GFF3**; BED and provenance are downloaded as whole files. Merged track counts describe unique endpoints in that publication. Directory and source counts continue to describe original source records, so they can exceed the displayed merged count.
+**Download track data** offers the merged unique-endpoint GFF3 and BED, the original records with their merged-endpoint mapping, and the original source GFF3 files. The GFF3 supports **Visible region GFF3**; BED and provenance are downloaded as whole files. Merged track counts describe unique endpoints in that publication. The directory and metadata TSV sum these counts across publications. Original source files can contain more records.
 
 Prediction tracks offer their registered files through **Download track data**. **Whole file** preserves the published compressed file. **Visible region GFF3** on experimental endpoint tracks reads both plain and gzip/BGZF sources and saves an uncompressed GFF3 for the selected coordinates.
 

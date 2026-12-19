@@ -28,6 +28,7 @@ def validate():
             raise ValueError(f"Duplicate PMID {row['pmid']}")
         papers.add(row["pmid"])
     pairs = set()
+    total = 0
     related_pattern = re.compile(r"^(?:Reanalyzed|Partial sample reuse) from PMID (\d+)$")
     for row in rows(METADATA, "pmid doi title authors journal publication_year assembly species assay record_count "
                     "sample_strain conditions raw_data_accessions NCBI_taxonomy_taxid taxonomy related_dataset"):
@@ -39,11 +40,17 @@ def validate():
             match = related_pattern.fullmatch(related)
             if not match or match.group(1) not in papers or match.group(1) == row["pmid"]:
                 raise ValueError(f"Invalid related_dataset in {key}: {related!r}")
+        entry = STUDY_COUNTS.get(f"{key[1]}:{key[0]}")
+        if entry and int(row["record_count"]) != entry["unique"]:
+            raise ValueError(f"Dataset count differs from the merged track: {key}")
+        total += int(row["record_count"])
         pairs.add(key)
     if papers != {p for p, _ in pairs}:
         raise ValueError("Unmatched PMID between datasets and publications")
     home = json.loads((REGISTRY / "home_statistics.json").read_bytes())
     c = next(x for x in home["collections"] if x["collection"] == "experimental")
+    if total != c["feature_totals"]["endpoints"] or len(pairs) != c["coverage"]["source_count"]:
+        raise ValueError("Dataset counts differ from the homepage")
     if len(papers) != c["coverage"]["publication_count"] or len({a for _, a in pairs}) != c["browse_total"]:
         raise ValueError("Metadata coverage differs from the homepage")
 
@@ -65,8 +72,6 @@ def stage_metadata(assets):
     with (assets / METADATA.name).open("w", encoding="utf-8", newline="") as out:
         for line in lines:
             fields = line.split("\t")
-            if fields[0].isdigit():
-                fields[9] = str(study_count(fields[6], fields[0], int(fields[9])))
             del fields[archive_index]
             out.write("\t".join(fields) + "\n")
 

@@ -45,8 +45,9 @@ test('experimental summary reuses the browsable directory count in either respon
       createElement:()=>element(),createTextNode:t=>element(t)};
     runInNewContext(readFileSync(new URL('../site/assets/collections.js',import.meta.url),'utf8'),{document,CustomEvent:class{},fetch:()=>pending});
     if(first){form.dataset.browseTotal='27';form['bted:directory-total']({detail:{total:27}});}
-    resolve({ok:true,json:async()=>({metadata_source:'d1',collections:[{collection:'experimental',version:'a'.repeat(24),total:30,feature_totals:{endpoints:49837,predictions:409488}}]})});
+    resolve({ok:true,json:async()=>({metadata_source:'d1',collections:[{collection:'experimental',version:'a'.repeat(24),total:30,browse_total:27,feature_totals:{endpoints:49837,predictions:409488}}]})});
     await new Promise(r=>setImmediate(r));
+    assert.equal(summary.children[0].textContent,'27 genomes');
     if(!first){form.dataset.browseTotal='27';form['bted:directory-total']({detail:{total:27}});}
     assert.equal(summary.children[0].textContent,'27 genomes');
   }

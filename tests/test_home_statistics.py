@@ -41,26 +41,25 @@ class HomeStatisticsTests(unittest.TestCase):
         collection['total']=2
         with self.assertRaisesRegex(ValueError,'membership'):stats.build_snapshot([collection],{'gtdb':rows},'2026-12-05')
 
-    def test_browse_excludes_original_lengths_but_retains_source_counts(self):
-        collection=dict(collection='experimental',version='1'*24,total=2,phylum_counts={'P1':2},feature_totals={'endpoints':8,'predictions':10})
+    def test_browse_excludes_original_lengths_and_counts(self):
+        collection=dict(collection='experimental',version='1'*24,total=1,phylum_counts={'P1':1},feature_totals={'endpoints':5,'predictions':6})
         rows=[dict(phylum='P1',endpoints=3,predictions=4,training=0,size=100),dict(phylum='P1',endpoints=5,predictions=6,training=0,size=200)]
-        snapshot=stats.build_snapshot([collection],{'experimental':rows},'2026-12-08')
         records=[dict(batter=[str(i)],referenceStatus={'status':status},referenceSize=[row['size']],dataset=dict(taxonomyPhylum='P1',sortEndpoints=row['endpoints'],sortPredictions=row['predictions'],sortTraining=0)) for i,(status,row) in enumerate(zip(['original','unified'],rows))]
-        stats.add_experimental_browse(snapshot,records)
-        self.assertEqual(collection['total'],2)
-        self.assertEqual(collection['browse_total'],1)
-        browse=snapshot['phyla']['experimental']['browse']
+        visible=stats.experimental_directory(records)
+        snapshot=stats.build_snapshot([collection],{'experimental':visible},'2026-12-19')
+        browse=snapshot['phyla']['experimental']
         self.assertEqual(browse['rows'][0]['genomes'],1)
-        self.assertEqual(browse['rows'][0]['endpoints'],8)
-        self.assertEqual(browse['rows'][0]['predictions'],10)
+        self.assertEqual(browse['rows'][0]['endpoints'],5)
+        self.assertEqual(browse['rows'][0]['predictions'],6)
         self.assertEqual(browse['assembly_length']['median_bp'],200)
-        with self.assertRaisesRegex(ValueError,'complete'):stats.add_experimental_browse(snapshot,records[:1])
+        with self.assertRaisesRegex(ValueError,'Duplicate'):stats.experimental_directory(records*2)
 
     def test_checked_snapshot_histograms_and_counts_are_complete(self):
         import json
         data=json.loads((ROOT/'data/registry/home_statistics.json').read_bytes())
         for collection in data['collections']:
             key=collection['collection'];rows=data['phyla'][key]['rows']
+            self.assertEqual(sum(row['endpoints'] for row in rows),collection['feature_totals']['endpoints'])
             self.assertEqual(sum(row['genomes'] for row in rows),collection['total'])
             self.assertEqual(sum(row['predictions'] for row in rows),collection['feature_totals']['predictions'])
             self.assertEqual(sum(row['assembly_length']['total_bp'] for row in rows),data['phyla'][key]['assembly_length']['total_bp'])
