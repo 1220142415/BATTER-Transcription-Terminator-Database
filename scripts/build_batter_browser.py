@@ -65,7 +65,7 @@ def build(site_root, *, bind_legacy_directory=True):
     controls = '''<div class="batter-pagination"><button class="button" type="button" data-genome-prev disabled><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m14 6-6 6 6 6"/></svg>Previous</button><span data-genome-page-number></span><button class="button" type="button" data-genome-next disabled>Next<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m10 6 6 6-6 6"/></svg></button><button class="button" type="button" data-genome-retry hidden>Retry</button></div><noscript><p>JavaScript is required to load the catalog.</p><style>[data-genome-results][hidden] { display: table-row-group !important; } .genome-result-count[hidden] { display: block !important; } [data-genome-load-status] { display: none; }</style></noscript>'''
     html = html.replace('</section>\n</main>', controls + '\n</section>\n</main>', 1)
     content = '''<main class="page-shell genome-page" data-batter-genome data-genome-page data-preserve-default-view="true">
-<p class="breadcrumbs"><a href="../index.html#home-collections-heading">Collections</a><span>/</span><a href="../gem.html">GEM</a><span>/</span><span data-breadcrumb-genome></span></p>
+<p class="breadcrumbs"><a href="../index.html#collections">Collections</a><span>/</span><a href="../gem.html">GEM</a><span>/</span><span data-breadcrumb-genome></span></p>
 <section class="genome-title"><div><h1><span class="genome-accession" data-batter-id></span><em class="genome-organism" data-batter-title></em></h1></div><a class="button" href="#genome-downloads">Downloads ↓</a></section>
 ''' + genome_summary(loading=True) + '''
 <section class="browser-panel" id="genome-browser" data-genome-browser style="--browser-frame-height:820px">

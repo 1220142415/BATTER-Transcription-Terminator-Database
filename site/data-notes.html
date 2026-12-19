@@ -1,13 +1,13 @@
 <main class="page-shell notes-page">
 <p class="breadcrumbs"><a href="./">Home</a><span aria-hidden="true">/</span><span>Data notes</span></p>
 <div class="page-heading"><h1>Data notes</h1></div>
-<nav class="notes-nav" aria-label="On this page"><a href="#organization">Data types</a><a href="#curation">Curation</a><a href="#sequencing-methods">Sequencing methods</a><a href="#browser-guide">Browser guide</a><a href="#examples">Examples</a><a href="#files">Downloads</a><a href="#cite">Citation</a></nav>
+<nav class="notes-nav" aria-label="On this page"><a href="#data-types">Data types</a><a href="#curation">Curation</a><a href="#sequencing-methods">Sequencing methods</a><a href="#browser-guide">Browser guide</a><a href="#examples">Examples</a><a href="#downloads">Downloads</a><a href="#citation">Citation</a></nav>
 <div class="notes-content">
-<section id="organization">
+<section id="data-types">
 <h2>1. Data types</h2>
 <dl class="notes-definitions">
-<div id="evidence"><dt>Experimental transcript 3′ ends</dt><dd>BTED collects transcript 3′ ends from published studies. Single-nucleotide coordinates are either reported by the original authors or determined by BTED through reanalysis of the corresponding data.</dd></div>
-<div id="methods"><dt>Putative terminators</dt><dd>RNA stem-loop structures are frequently associated with primary transcript 3′ ends in bacteria. Such structures can be conserved downstream of homologous genes in closely related species. Based on this observation, a data augmentation pipeline was developed to identify candidate stem-loop structures across bacterial genomes (<a href="https://doi.org/10.1186/s40168-026-02454-1">Jin et al., <em>Microbiome</em>, 2026</a>). The corresponding genomic regions are included in BTED as putative terminators.</dd></div>
+<div><dt>Experimental transcript 3′ ends</dt><dd>BTED collects transcript 3′ ends from published studies. Single-nucleotide coordinates are either reported by the original authors or determined by BTED through reanalysis of the corresponding data.</dd></div>
+<div><dt>Putative terminators</dt><dd>RNA stem-loop structures are frequently associated with primary transcript 3′ ends in bacteria. Such structures can be conserved downstream of homologous genes in closely related species. Based on this observation, a data augmentation pipeline was developed to identify candidate stem-loop structures across bacterial genomes (<a href="https://doi.org/10.1186/s40168-026-02454-1">Jin et al., <em>Microbiome</em>, 2026</a>). The corresponding genomic regions are included in BTED as putative terminators.</dd></div>
 <div><dt>Predicted terminators</dt><dd>Genomic regions predicted to contain transcription terminators in genome-wide scans by the BATTER deep-learning model (<a href="https://doi.org/10.1186/s40168-026-02454-1">Jin et al., <em>Microbiome</em>, 2026</a>).</dd></div>
 </dl>
 </section>
@@ -127,7 +127,7 @@
 <div class="notes-subheading"><h2>5. Examples</h2><a href="assets/examples.json">Case data · JSON ↗</a></div>
 <div class="notes-example-list"><!-- curated-examples --></div>
 </section>
-<section id="files">
+<section id="downloads">
 <h2>6. Downloads</h2>
 <h3 class="notes-subsection">Website downloads</h3>
 <p>Download individual files from genome pages or select Download track data from the track menu (⋮).</p>
@@ -145,9 +145,9 @@
 <tr><th scope="row">BigWig</th><td>Strand-specific sequencing signals for individual samples or experimental conditions.</td></tr>
 <tr><th scope="row">TSV</th><td>Study information, sequencing methods and reference genome metadata.</td></tr>
 </tbody></table>
-<p id="versions">GFF3 uses 1-based, inclusive coordinates, whereas BED uses 0-based, half-open coordinates.</p>
+<p>GFF3 uses 1-based, inclusive coordinates, whereas BED uses 0-based, half-open coordinates.</p>
 </section>
-<section id="cite">
+<section id="citation">
 <h2>7. Citation</h2>
 <div class="citation-block" data-copy-scope><div class="citation-heading"><h3>BTED</h3><button class="button" type="button" data-copy-target="cite-bted">Copy citation</button><span data-copy-status role="status"></span></div><p id="cite-bted">BTED: Bacterial Transcript 3′ End Database. https://bted.xulab.science/</p></div>
 <div class="citation-block" data-copy-scope><div class="citation-heading"><h3>BATTER</h3><button class="button" type="button" data-copy-target="cite-batter">Copy citation</button><span data-copy-status role="status"></span></div><p id="cite-batter">Jin, Y., Cui, J., Liu, R. et al. Conserved 3′ stem-loop structures enable comprehensive analysis of bacterial transcription termination in metagenomes. Microbiome 14, 222 (2026). https://doi.org/10.1186/s40168-026-02454-1</p></div>

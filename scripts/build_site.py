@@ -508,7 +508,7 @@ def genome_content(
     if d1_metadata:
         config = jbrowse_config or f"../api/assemblies/{quote(assembly)}/jbrowse-config"
         return f'''<main class="page-shell genome-page" data-genome-page data-assembly="{esc(assembly)}" data-live-experimental>
-<p class="breadcrumbs"><a href="../#home-collections-heading">Collections</a><span>/</span><a href="../experimental">Experimental transcript 3′ ends</a><span>/</span><span>{esc(assembly)}</span></p>
+<p class="breadcrumbs"><a href="../#collections">Collections</a><span>/</span><a href="../experimental">Experimental transcript 3′ ends</a><span>/</span><span>{esc(assembly)}</span></p>
 <section class="genome-title"><div><p class="eyebrow">Reference genome</p><h1><span class="genome-accession" data-assembly-accession>{esc(assembly)}</span><em class="genome-organism" data-experimental-title></em></h1></div><a class="button" href="#genome-downloads">Downloads ↓</a></section>
 {genome_summary(loading=True, collection='experimental')}
 <section class="browser-panel" id="genome-browser" data-genome-browser style="--browser-frame-height:1050px">

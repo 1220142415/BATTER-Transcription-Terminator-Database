@@ -43,14 +43,14 @@ test("static anatomy matches live strand colours, filters and the inclusive Prim
 
 test("Data types distinguishes experimental positions, conserved structures and genome-wide predictions", () => {
   const notes = readFileSync(new URL("../site/data-notes.html", import.meta.url), "utf8");
-  const intro = notes.split('<section id="organization">')[1].split('</section>')[0];
-  assert(notes.includes('<a href="#organization">Data types</a>'));
+  const intro = notes.split('<section id="data-types">')[1].split('</section>')[0];
+  assert(notes.includes('<a href="#data-types">Data types</a>'));
   assert(intro.includes('<h2>1. Data types</h2>'));
   assert.deepEqual([...intro.matchAll(/<dt>(.*?)<\/dt>/g)].map(match => match[1]),
     ['Experimental transcript 3′ ends', 'Putative terminators', 'Predicted terminators']);
   assert(!intro.includes('<h3'));
   assert(!intro.includes('<table'));
-  assert(intro.includes('<div id="evidence"><dt>Experimental transcript 3′ ends</dt>'));
+  assert(intro.includes('<div><dt>Experimental transcript 3′ ends</dt>'));
   const experimental = intro.split('<dt>Experimental transcript 3′ ends</dt>')[1].split('</dd>')[0];
   assert(experimental.includes('BTED collects transcript 3′ ends from published studies.'));
   assert.match(experimental, /Single-nucleotide coordinates.*reported by the original authors or determined by BTED through reanalysis/);
@@ -58,7 +58,7 @@ test("Data types distinguishes experimental positions, conserved structures and 
   assert(prediction.includes('genome-wide scans'));
   assert(prediction.includes('BATTER deep-learning model'));
   assert.doesNotMatch(prediction, /false-positive|0\.1 per kb/i);
-  const putative = intro.split('<div id="methods"><dt>Putative terminators</dt>')[1].split('</dd>')[0];
+  const putative = intro.split('<div><dt>Putative terminators</dt>')[1].split('</dd>')[0];
   assert.match(putative, /primary transcript 3′ ends.*downstream of homologous genes in closely related species/);
   assert.match(putative, /Based on this observation, a data augmentation pipeline.*genomic regions are included in BTED as putative terminators/);
   assert.doesNotMatch(putative, /\bGEM\b|\btrain(?:ing|ed)?\b/i);
@@ -117,7 +117,12 @@ test("Data notes presents curation as a workflow and cites the original assays",
   }
   assert(!graph.includes('Key:'));
   for (const removed of ["Feature format", "BATTER sequence-based predictions", "R207.0", "Each dataset retains its original assay", "How BATTER identifies putative terminators", "CMfinder"]) assert(!notes.includes(removed), removed);
-  assert(notes.includes('id="methods"'));
+  assert(notes.includes('<a href="#downloads">Downloads</a>'));
+  assert(notes.includes('<a href="#citation">Citation</a>'));
+  assert(notes.includes('<section id="citation">'));
+  for (const retiredId of ['organization', 'files', 'cite', 'evidence', 'methods', 'versions']) {
+    assert(!notes.includes(`id="${retiredId}"`), retiredId);
+  }
   assert(notes.includes("https://doi.org/10.1186/s40168-026-02454-1"));
 });
 
@@ -166,7 +171,7 @@ test("track callouts match explanations and explanatory copy uses impersonal wor
 test("download formats, bulk downloads and robots policy stay consistent", () => {
   const notes = readFileSync(new URL("../site/data-notes.html", import.meta.url), "utf8");
   const robots = readFileSync(new URL("../site/robots.txt", import.meta.url), "utf8");
-  const files = notes.split('<section id="files">')[1].split('</section>')[0];
+  const files = notes.split('<section id="downloads">')[1].split('</section>')[0];
   assert(files.includes('<div id="bulk-download">'));
   assert(files.includes('href="assets/experimental-metadata.tsv" download'));
   const registry = name => readFileSync(new URL("../data/registry/" + name, import.meta.url), "utf8");

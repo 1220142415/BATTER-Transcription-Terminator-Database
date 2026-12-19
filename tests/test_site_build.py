@@ -217,7 +217,7 @@ class V04SiteBuildTests(unittest.TestCase):
             home = (site / "index.html").read_text(encoding="utf-8")
             self.assertNotIn('collection-cards', home)
             self.assertNotIn('Browse by phylum', home)
-            self.assertEqual(home.count('id="home-collections-heading"'), 1)
+            self.assertEqual(home.count('id="collections"'), 1)
             self.assertIn("Experimental bacterial transcript 3′-end records, genome-scale predictions and putative terminators", home)
             self.assertNotIn("Sources and methods", home)
             self.assertNotIn("Training regions", home)
@@ -325,8 +325,10 @@ class V04SiteBuildTests(unittest.TestCase):
             self.assertIn('<h1>Data notes</h1>', notes)
             self.assertIn('>Collections</a>', build_site.nav('notes'))
             self.assertNotIn('>Genomes</a>', build_site.nav('notes'))
-            for anchor in ('organization', 'sequencing-methods', 'evidence', 'files', 'methods', 'browser-guide', 'versions', 'cite'):
+            for anchor in ('data-types', 'curation', 'sequencing-methods', 'browser-guide', 'examples', 'downloads', 'citation'):
                 self.assertIn(f'id="{anchor}"', notes)
+            for retired in ('organization', 'evidence', 'methods', 'files', 'versions', 'cite'):
+                self.assertNotIn(f'id="{retired}"', notes)
             self.assertNotIn('data-guide-frame', notes)
             self.assertNotIn('assets/data-notes.js', notes)
             self.assertIn('1-based', notes.lower())
@@ -370,7 +372,7 @@ class V04SiteBuildTests(unittest.TestCase):
             self.assertNotIn('Page views', usage)
             self.assertIn('including repeat visits', usage)
             self.assertIn('<h2>1. Data types</h2>', notes)
-            self.assertIn('<a href="#organization">Data types</a>', notes)
+            self.assertIn('<a href="#data-types">Data types</a>', notes)
             self.assertIn("GCF_000012525.1", home)
             self.assertIn("3</strong><span>transcript 3′-end records", landing)
             self.assertIn("1</strong><span>Source publications", landing)

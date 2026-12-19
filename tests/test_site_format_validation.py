@@ -41,7 +41,7 @@ class SiteFormatValidationTests(unittest.TestCase):
             self.assertEqual(len(problems), 1)
             (site / "data-notes.html").write_text("notes", encoding="utf-8")
             (site / "experimental.html").write_text("dir", encoding="utf-8")
-            page.write_text('<a href="./">Home</a><a href="data-notes#files">Notes</a><a href="experimental">Exp</a><a href="experimental/GCF_000009045.1?view=1">Detail</a>', encoding="utf-8")
+            page.write_text('<a href="./">Home</a><a href="data-notes#downloads">Notes</a><a href="experimental">Exp</a><a href="experimental/GCF_000009045.1?view=1">Detail</a>', encoding="utf-8")
             problems = []
             validate_site.check_links(page, site, "index.html", problems)
             self.assertEqual(problems, [])
