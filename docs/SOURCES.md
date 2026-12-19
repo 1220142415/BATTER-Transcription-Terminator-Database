@@ -54,4 +54,4 @@ S002 Supplementary Data 3 is covered by the publisher's [CC BY 4.0 statement](ht
 |---|---|---|
 | [Cascino 2026, PMID 42148773](https://pubmed.ncbi.nlm.nih.gov/42148773/) | Sources `BTED_EXT_2026_102`–`104`, GCF_000012525.1; 388 + 331 + 342 = 1,061 records | Table S1 `defined end` entries. CP000100.1 and NC_007604.1 are identical sequences. |
 
-Files and supplemental-table relationships are described in the [release guide](releases/v0.4.0.md). Source identifiers, reference versions and original attributes remain available in the registered data.
+Files and supplemental-table relationships are described in the [release guide](experimental-files.md). Source identifiers, reference versions and original attributes remain available in the registered data.

@@ -53,8 +53,8 @@ test('a new public directory version uses the current indexed rows and only acce
   try {
     const response = await worker.fetch(request, env); assert.equal(response.status, 200);
     const data = await response.json(); assert.equal(data.rows[0].batter[10], 4447); assert.equal(data.rows[0].dataset.sortPredictions, '4447');
-    assert.equal(queries.length, 5, 'no extra per-genome prediction lookup');
-    assert.equal(queries.find(q => q.sql.includes('LIMIT 25 OFFSET')).binds[0], storage);
+    assert.equal(queries.length, 4, 'no extra per-genome prediction lookup');
+    assert.equal(queries.find(q => q.sql.includes('LIMIT 1 OFFSET')).binds[0], storage);
     db.prepare('UPDATE hf_directory_genomes SET predictions=9999 WHERE genome_id=?').run(genome);
     assert.equal((await worker.fetch(request, {...env, BTED_DB:database()})).status, 503);
   } finally { db.close(); }

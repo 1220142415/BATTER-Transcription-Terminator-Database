@@ -80,21 +80,24 @@ test("indexed augmentation uses its own bgzip reference, opens the first window,
     assert.equal(response.status, 200);
     const config = await response.json();
     assert.equal(config.assemblies[0].sequence.adapter.type, "BgzipFastaAdapter");
+    assert.equal(config.assemblies[0].sequence.metadata.btedAbout.kind, "sequence");
+    assert.equal(config.assemblies[0].sequence.metadata.btedAbout.bases, 10000);
     assert.ok(config.assemblies[0].sequence.adapter.gziLocation.uri.includes(revision));
     assert.equal(config.defaultSession.views[0].offsetPx, 8119);
     assert.equal(config.defaultSession.views[0].tracks[0].type, "ReferenceSequenceTrack");
     assert.equal(config.defaultSession.views[0].tracks[0].displays[0].showTranslation, true);
     assert.deepEqual(config.tracks.map(track => track.trackId), ["batter_genes", "batter_augmentation", "batter_prediction"]);
     assert.equal(config.tracks[2].metadata.btedAbout.evidence, "Model prediction");
+    assert.equal(config.tracks[2].metadata.btedAbout.assay, "BATTER");
     assert.equal(config.tracks[2].displays[0].renderer.mouseover, "jexl:btedPredictionTooltip(feature)");
     assert.equal(config.tracks[2].displays[0].renderer.height, 14);
-    assert.equal(config.tracks[2].metadata.btedAbout.explanation, "BATTER predictions with interval coordinates.");
+    assert.equal(config.tracks[2].metadata.btedAbout.explanation, "BATTER-predicted transcript 3′-end terminator regions with interval coordinates.");
     assert.equal(config.tracks[1].adapter.type, "Gff3TabixAdapter");
-    assert.equal(config.tracks[1].metadata.btedAbout.evidence, "OTU-derived regions and Rfam-derived regions");
-    assert.equal(config.tracks[1].name, "Augmented regions");
-    assert.deepEqual(config.tracks[1].category, ["Augmented regions"]);
-    assert.equal(config.tracks[1].metadata.btedAbout.title, "Augmented regions");
-    assert.equal(config.tracks[1].metadata.btedAbout.explanation, "OTU-derived regions and Rfam-derived regions. Counts exclude context windows.");
+    assert.equal(config.tracks[1].metadata.btedAbout.evidence, "BATTER training candidates (OTU-derived and Rfam-derived spans)");
+    assert.equal(config.tracks[1].name, "Putative terminators");
+    assert.deepEqual(config.tracks[1].category, ["Putative terminators"]);
+    assert.equal(config.tracks[1].metadata.btedAbout.title, "Putative terminators");
+    assert.equal(config.tracks[1].metadata.btedAbout.explanation, "BATTER data-augmentation training candidates (OTU-derived and Rfam-derived spans). Counts exclude sequence context windows.");
     assert.deepEqual(config.tracks[1].metadata.btedContigCounts, { chr1: 1 });
     assert.deepEqual(config.tracks[1].metadata.btedContigBreakdown, { chr1: { otu: 1, rfam: 0 } });
     assert.deepEqual(config.tracks[2].metadata.btedContigCounts, { chr1: 1 });
@@ -238,6 +241,9 @@ test("published annotation supplement verifies reference identity, preserves pro
       const updatedConfig = await (await worker.fetch(request(id + '/config'), env)).json();
       const about = updatedConfig.tracks.find(track => track.trackId === 'batter_genes').metadata.btedAbout;
       assert.equal(about.annotation_origin, origin);
+      assert.equal(about.annotation_source, label);
+      assert.equal(about.matched_contigs, '1 / 1');
+      assert.equal(about.count_unit, 'features');
       assert.ok(about.explanation.startsWith(label + '. '));
     }
     assert.equal(env.d1Queries.length, callsBefore);
@@ -287,26 +293,22 @@ test("D1 catalogue serves the registered snapshot and refuses an unavailable rev
   } finally { globalThis.fetch = nativeFetch; }
 });
 
-test("genome HTML, metadata, config and file fallback share indexed lookups without mutating stored JSON", async () => {
+test("metadata, config and file fallback share indexed lookups without mutating stored JSON; retired /genomes route returns 404", async () => {
   const env = environment();
   try {
-    await worker.fetch(new Request("https://bted.example/genomes/" + id), env);
+    assert.equal((await worker.fetch(new Request("https://bted.example/genomes/" + id), env)).status, 404);
     await Promise.all([worker.fetch(request(id), env), worker.fetch(request(id + "/config"), env)]);
     await worker.fetch(new Request(request(id + "/files/reference.fa.gz"), { headers: { Range: "bytes=0-5" } }), env);
     assert.equal(env.d1Queries.filter(query => query.sql.includes("hf_genome_metadata")).length, 1);
     assert.equal(env.d1Queries.filter(query => query.sql.includes("hf_metadata_releases")).length, 1);
     assert.equal(env.metadata.revision, undefined); assert.equal(env.metadata.browser_files, undefined);
-    const assets = env.ASSETS;
-    env.ASSETS = { fetch: async req => req.url.endsWith("genome-browsers.json")
-      ? Response.json({ experimental: { EXPERIMENT: "/jbrowse/assemblies/EXPERIMENT.config.json" } }) : assets.fetch(req) };
-    await worker.fetch(new Request("https://bted.example/genomes/EXPERIMENT"), env);
-    assert.equal(env.d1Queries.length, 2); // Static experimental pages do not query HF metadata.
+    assert.equal((await worker.fetch(new Request("https://bted.example/genomes/EXPERIMENT"), env)).status, 404);
   } finally { globalThis.fetch = nativeFetch; }
 });
 
 test("same-genome tracks merge using verified sequence aliases; mismatched references remain separate views", () => {
   const metadata = { genome_id: id, files: { "reference.fa.gz": { sha256: "a".repeat(64) } } };
-  const base = () => ({ assemblies: [{ name: id }], tracks: [{ trackId: "batter_augmentation", metadata: {} }], defaultSession: { views: [{ id: "batter_view", tracks: [] }] }, metadata: {} });
+  const base = () => ({ assemblies: [{ name: id }], tracks: [{ trackId: "batter_augmentation", metadata: {} }, { trackId: "prediction", metadata: { btedAbout: { kind: "prediction" } } }], defaultSession: { views: [{ id: "batter_view", tracks: [{ configuration: "prediction" }] }] }, metadata: {} });
   const experimental = { assemblies: [{ name: "experimental_ref", sequence: { adapter: { fastaLocation: { uri: "https://example.org/reference.fa" } } } }],
     tracks: [{ trackId: "experimental_endpoints", assemblyNames: ["experimental_ref"], metadata: { btedAbout: { kind: "endpoint" }, btedContigCounts: { BA000030: 1159 } } }], defaultSession: { views: [{ id: "experimental_view", tracks: [{ configuration: "experimental_endpoints" }] }] } };
   const verified = { compatible: true, batter_reference_sha256: "a".repeat(64), experimental_reference_url: "https://example.org/reference.fa", aliases: { BA000030: "NC_003155" } };
@@ -317,11 +319,15 @@ test("same-genome tracks merge using verified sequence aliases; mismatched refer
   assert.deepEqual(merged.tracks[1].metadata.btedContigCounts, { NC_003155: 1159 });
   assert.deepEqual(experimental.tracks[0].metadata.btedContigCounts, { BA000030: 1159 });
   assert.equal(merged.defaultSession.views[0].tracks[0].configuration, "experimental_endpoints");
+  assert.equal(merged.tracks.at(-1).trackId, "prediction");
+  assert.equal(merged.defaultSession.views[0].tracks.at(-1).configuration, "prediction");
   assert.equal(decodeURIComponent(merged.assemblies[0].refNameAliases.adapter.location.uri), "data:text/plain,NC_003155\tBA000030\n");
   const separated = combineGenomeTracks(base(), experimental, { ...verified, batter_reference_sha256: "b".repeat(64) }, metadata);
   assert.equal(separated.assemblies.length, 2);
   assert.equal(separated.defaultSession.views.length, 2);
   assert.equal(separated.metadata.combined_reference_status, "separate_views");
+  assert.equal(separated.defaultSession.views[0].tracks.at(-1).configuration, "prediction");
+  assert.equal(separated.defaultSession.views[1].tracks[0].configuration, "experimental_endpoints");
   assert.deepEqual(separated.tracks[1].assemblyNames, ["experimental_ref"]);
   assert.deepEqual(separated.tracks[1].metadata.btedContigCounts, { BA000030: 1159 });
 });
@@ -349,8 +355,8 @@ test("contig status separates cataloged zero, unavailable counts and absent expe
   assert.equal(endpointTrackCount({metadata:{btedAbout:{kind:"signal"}}}, "chr1"), null);
   const computed = kind => ({ metadata: { btedAbout: { kind }, btedContigCounts: { chr1: 9, chr2: 0 }, btedContigBreakdown: { chr1: { otu: 7, rfam: 2 } } } });
   assert.equal(scientificTrackCount(tracks[0], "chr1").text, "100 records");
-  assert.equal(scientificTrackCount(computed("prediction"), "chr1").text, "9 regions");
-  assert.equal(scientificTrackCount(computed("augmentation"), "chr2").text, "0 regions");
+  assert.equal(scientificTrackCount(computed("prediction"), "chr1").text, "9 predicted terminators");
+  assert.equal(scientificTrackCount(computed("augmentation"), "chr2").text, "0 putative terminators");
   assert.equal(scientificTrackCount(computed("augmentation"), "missing").text, "Count unavailable");
   assert.ok(scientificTrackCount(computed("augmentation"), "chr1").title.includes("OTU: 7; Rfam: 2"));
   assert.ok(scientificTrackCount(computed("prediction"), "chr1").title.includes("Whole contig, both strands"));
@@ -382,13 +388,11 @@ test("scientific glyphs anchor one-base endpoints and preserve interval bounds a
     for (const type of ["augmented_terminator_span", "rfam_training_span", "predicted_terminator_region"]) {
       const interval = render(type, strand, reversed, 40);
       const anchor = direction > 0 ? 60 : 20;
-      assert.deepEqual(interval.rectangles, [[20,15,40,3]]);
-      assert.deepEqual(interval.paths[0].points.slice(0,2), [[anchor,6],[anchor + direction * 6,6]]);
-      assert.equal(interval.paths[0].kind, "stroke");
+      assert.deepEqual(interval.rectangles, [[20,10.5,40,3]]);
+      assert.deepEqual(interval.paths[0].points, [[anchor,8],[anchor + direction * 6,12],[anchor,16]]);
+      assert.equal(interval.paths[0].kind, "fill");
       assert.equal(interval.color, strand === 1 ? "#0f766e" : "#be123c");
-      assert.equal(interval.paths[0].points[3][0], anchor + direction * 6);
-      assert.ok(interval.paths[0].points.every(([x,y]) => x >= interval.box.x && x <= interval.box.x + interval.box.totalLayoutWidth && y >= 6 && y <= 12));
-      assert.deepEqual(interval.paths[1], { kind: 'stroke', points: [[anchor,6],[anchor,18]] });
+      assert.ok(interval.paths[0].points.every(([x,y]) => x >= interval.box.x && x <= interval.box.x + interval.box.totalLayoutWidth && y >= 8 && y <= 16));
       assert.ok(interval.box.x <= 20 && interval.box.x + interval.box.totalLayoutWidth >= 60);
       assert.equal(interval.box.totalLayoutWidth, 48);
     }

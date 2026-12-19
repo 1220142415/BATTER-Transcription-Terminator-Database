@@ -1,23 +1,24 @@
 {
   "gtdb": {
-    "version": "deffa4a7183f71a8b47b3c44",
-    "label": "GTDB predictions",
+    "version": "202612050000000000000001",
+    "label": "GTDB",
     "taxonomy_label": "GTDB R207.0 (2022)",
-    "reference_revision": "7ed77270f02862da5722dad1d7836e3444e67dfd",
-    "total": 27275,
+    "reference_revision": "897603723ef8b120a546b852dd6c4b3ccccd6914",
+    "total": 62291,
     "source_genome_count": 62291,
-    "partial": true,
-    "description": "BATTER-TPE predictions for GTDB R207.0 genomes."
+    "partial": false,
+    "description": "Predicted terminators in GTDB assemblies.",
+    "storage_version": "19d287cdc5dab25026d996be"
   },
   "experimental": {
     "version": "202610310000000000000005",
-    "label": "Experimental 3′ ends",
+    "label": "Experimental transcript 3′ ends",
     "taxonomy_label": "NCBI Taxonomy",
     "reference_revision": "9f81698a3cee64f4eaf90b90cd36d640f38d9315",
-    "total": 29,
-    "source_genome_count": 29,
+    "total": 32,
+    "source_genome_count": 32,
     "partial": false,
-    "description": "Study-reported transcript 3′ ends, predicted regions and signal tracks."
+    "description": "Published transcript 3′-end records with predictions and available signal tracks."
   },
   "gem": {
     "version": "765f663d12e49b06721ca001",
@@ -27,6 +28,6 @@
     "total": 42904,
     "source_genome_count": 42904,
     "partial": false,
-    "description": "Predicted and augmented regions from GEM and other genome sources."
+    "description": "Predicted terminators and putative terminators in the GEM collection."
   }
 }

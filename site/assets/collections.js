@@ -3,69 +3,76 @@
   const format = n => Number(n).toLocaleString("en-US");
   const retry = document.querySelector("[data-collections-retry]");
   const status = document.querySelector("[data-collections-status]");
-  const phylumSelect = document.querySelector("[data-phylum-collection]");
-  const phylumStatus = document.querySelector("[data-phylum-status]");
-  const phylumChart = document.querySelector("[data-phylum-chart]");
-  const phylumLink = document.querySelector("[data-phylum-link]");
-  let collections = [];
-  const renderPhyla = () => {
-    if (!phylumSelect || !phylumChart) return;
-    const selected = collections.find(item => item.collection === phylumSelect.value) || collections[0];
-    if (!selected) return;
-    const phyla = Object.entries(selected.phylum_counts || {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    const top = phyla.slice(0, 8), other = phyla.slice(8).reduce((sum, [, count]) => sum + count, 0);
-    if (other) top.push(["Other phyla", other]);
-    const largest = Math.max(1, ...top.map(([, count]) => count));
-    phylumChart.replaceChildren();
-    for (const [name, count] of top) {
-      const item = document.createElement("div"), label = document.createElement("span"), bar = document.createElement("div"), fill = document.createElement("i"), number = document.createElement("strong");
-      item.className = "home-phylum-row";
-      if (name === "Other phyla") label.textContent = name;
-      else { const link = document.createElement("a"); link.href = `${selected.collection}.html?phylum=${encodeURIComponent(name)}`; link.textContent = name; label.append(link); }
-      bar.className = "home-phylum-bar"; bar.setAttribute("aria-hidden", "true"); fill.style.width = `${count / largest * 100}%`; bar.append(fill);
-      number.textContent = format(count); item.append(label, bar, number); phylumChart.append(item);
+  const home = document.querySelector(".collection-home");
+  const directorySummary = document.querySelector(".collection-meta [data-live-collection]");
+  const setState = state => {
+    if (home) home.dataset.loadState = state;
+    home?.dispatchEvent(new CustomEvent("bted:collections-state", {detail: state}));
+    if (directorySummary && state === "loading") {
+      directorySummary.dataset.loadState = state;
+      directorySummary.setAttribute("aria-busy", "true");
+      const placeholder = document.createElement("span"); placeholder.className = "directory-skeleton summary-skeleton";
+      placeholder.setAttribute("aria-hidden", "true"); directorySummary.replaceChildren(placeholder);
     }
-    phylumStatus.textContent = `${format(phyla.reduce((sum, [, count]) => sum + count, 0))} genomes with recorded phylum · ${selected.taxonomy_label}.`;
-    phylumLink.href = `${selected.collection}.html`;
   };
-  phylumSelect?.addEventListener("change", renderPhyla);
+  const writeMetric = (node, text) => node.replaceChildren(...text.split(/(\d[\d,]*)/).map(part => {
+    if (!/^\d[\d,]*$/.test(part)) return document.createTextNode(part);
+    const number = document.createElement("span");
+    number.className = "data-number"; number.textContent = part;
+    return number;
+  }));
+  document.querySelector('[data-genome-prefix="experimental"]')?.addEventListener("bted:directory-total", event => {
+    const metric = directorySummary?.querySelector(".collection-metric");
+    if (metric) writeMetric(metric, `${format(event.detail.total)} genomes`);
+  });
   async function load() {
     if (retry) retry.hidden = true;
+    if (status) status.textContent = "";
+    let data = home ? null : globalThis.BTEDDirectoryCache?.read("api/collections")?.data;
+    const cached = !!data;
+    if (!data) setState("loading");
     try {
-      const response = await fetch("api/collections");
-      if (!response.ok) throw new Error("unavailable");
-      const data = await response.json();
-      if (data.metadata_source !== "d1") throw new Error("unexpected source");
-      collections = data.collections;
-      if (phylumSelect) {
-        phylumSelect.replaceChildren(...collections.map(row => { const option = document.createElement("option"); option.value = row.collection; option.textContent = row.label; return option; }));
-        phylumSelect.value = collections.some(row => row.collection === "gtdb") ? "gtdb" : collections[0]?.collection || "";
-        renderPhyla();
+      if (home) data = JSON.parse(document.querySelector("#home-statistics").textContent);
+      else if (!data) {
+        const response = await fetch("api/collections");
+        if (!response.ok) throw new Error("unavailable");
+        data = await response.json();
       }
+      if (data.metadata_source !== (home ? "snapshot" : "d1")) throw new Error("unexpected source");
+      if (!home && !cached) globalThis.BTEDDirectoryCache?.write("api/collections", data);
+      const collections = data.collections;
       for (const row of collections) {
         const directory = document.querySelector(`[data-genome-search-form][data-genome-prefix="${row.collection}"]`);
         if (directory) directory.dispatchEvent(new CustomEvent("bted:collection-version", {detail:{version:row.version}}));
-        const card = document.querySelector(`[data-collection-card="${row.collection}"]`);
-        const progress = row.partial ? `${format(row.total)} of ${format(row.source_genome_count)} input genomes published · Partial release`
-          : `${format(row.total)} genomes · ${row.collection === "experimental" ? format(row.feature_totals.endpoints) + " experimental 3′-end records · " + format(row.feature_totals.predictions) + " predicted regions" : format(row.feature_totals.predictions) + " predicted regions"}`;
-        if (card) {
-          card.querySelector("[data-collection-taxonomy]").textContent = `Taxonomy · ${row.taxonomy_label}`;
-          card.querySelector("[data-collection-count]").textContent = format(row.total);
-          card.querySelector("[data-collection-progress]").textContent = row.partial ? progress
-            : row.collection === "experimental" ? `${format(row.feature_totals.endpoints)} 3′-end records` : "";
-        }
         const summary = document.querySelector(`[data-live-collection="${row.collection}"]`);
-        const taxonomy = document.querySelector(`[data-live-taxonomy="${row.collection}"]`);
-        if (taxonomy) taxonomy.textContent = `Taxonomy · ${row.taxonomy_label}`;
-        if (summary) summary.textContent = progress;
+        if (summary) {
+          const metrics = [[directory?.dataset.genomePrefix === "experimental" ? Number(directory.dataset.browseTotal ?? NaN) : row.browse_total ?? row.total, row.collection === "experimental" ? "genomes" : "assemblies"]];
+          if (row.partial) metrics[0] = [row.total, `of ${format(row.source_genome_count)} input genomes published · Partial release`];
+          if (row.collection === "experimental" && row.coverage) metrics.push([row.coverage.publication_count, "publications"], [row.coverage.species_count, "species"]);
+          if (row.collection === "experimental") metrics.push([row.feature_totals.endpoints, "transcript 3′-end records"], [row.feature_totals.unique_endpoints, "unique transcript 3′-end records"]);
+          metrics.push([row.feature_totals.predictions, "predicted terminators"]);
+          if (row.collection === "gem") metrics.push([row.feature_totals.training, "putative terminators"]);
+          summary.replaceChildren(...metrics.map(([value, label]) => {
+            const metric = document.createElement("span"); metric.className = "collection-metric";
+            writeMetric(metric, `${Number.isSafeInteger(value) && value >= 0 ? format(value) : "—"} ${label}`);
+            if (label === "transcript 3′-end records") metric.title = "All source records on original coordinates. Projections are not counted again.";
+            if (label === "unique transcript 3′-end records") metric.title = "Distinct original assembly, contig, position and strand combinations.";
+            if (label === "publications") metric.title = "Distinct publications across published experimental sources; counted once per PMID.";
+            if (label === "species") metric.title = "Distinct NCBI species-level TaxIDs across the experimental references; strains and assembly versions are not counted separately.";
+            return metric;
+          }));
+          summary.dataset.loadState = "ready";
+          summary.setAttribute("aria-busy", "false");
+        }
       }
       if (status) status.textContent = "";
+      setState("ready");
+      home?.dispatchEvent(new CustomEvent("bted:collections", {detail: collections}));
     } catch {
-      if (status) status.textContent = "Collection summary unavailable.";
-      if (phylumStatus) phylumStatus.textContent = "Taxonomy counts unavailable. Reload to retry.";
-      if (phylumChart) phylumChart.replaceChildren();
-      document.querySelectorAll("[data-live-collection]").forEach(node => { node.textContent = "Summary unavailable. Reload to retry."; });
-      document.querySelectorAll("[data-collection-count]").forEach(node => { node.textContent = "Unavailable"; });
+      document.querySelector("[data-genome-search-form]")?.dispatchEvent(new CustomEvent("bted:collection-error"));
+      setState("error");
+      if (status) status.textContent = "Collection counts are unavailable. You can still browse the collections.";
+      document.querySelectorAll("[data-live-collection]").forEach(node => { node.textContent = "Collection summary unavailable."; node.dataset.loadState = "error"; node.setAttribute("aria-busy", "false"); });
       if (retry) retry.hidden = false;
     }
   }

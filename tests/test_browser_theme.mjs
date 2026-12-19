@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+const worker = readFileSync(new URL('../worker/src/worker.js',import.meta.url),'utf8');
+const {btedExperimentalTheme, BTED_PLUGIN_PATH} = await import('data:text/javascript;base64,'+Buffer.from(worker+'\nexport {btedExperimentalTheme,BTED_PLUGIN_PATH};').toString('base64'));
+test('browser themes match the global academic-blue palette and keep scientific strand colors',()=>{
+  const css=readFileSync(new URL('../site/css/style.css',import.meta.url),'utf8');
+  const accent=css.match(/--accent:\s*(#[0-9a-f]+)/i)[1];
+  const theme=btedExperimentalTheme().theme;
+  assert.equal(theme.palette.primary.main,accent);
+  assert.equal(theme.palette.tertiary.main,'#EEF4FA');
+  assert.equal(theme.palette.text.primary,'#0F172A');
+  const stage=readFileSync(new URL('../scripts/stage_site.py',import.meta.url),'utf8');
+  assert(stage.includes('"primary": {"main": "'+accent+'"}'));
+  assert(stage.includes(BTED_PLUGIN_PATH.slice('/jbrowse/'.length)));
+  const plugin=readFileSync(new URL('../jbrowse-plugin/src/plugin.js',import.meta.url),'utf8');
+  for(const stale of ['#805277','#603355','#65425e','#f4eff4','#e7dce4'])assert(!plugin.includes(stale));
+  assert(plugin.includes("const PLUS = '#0f766e'"));
+  assert(plugin.includes("const MINUS = '#be123c'"));
+});

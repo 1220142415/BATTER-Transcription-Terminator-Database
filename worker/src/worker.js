@@ -12,14 +12,17 @@ function uri(request, path) {
   return {uri:u.href,locationType:"UriLocation"};
 }
 async function loadGenome(env, id) {
-  return env.BTED_DB.prepare("SELECT * FROM bted_experimental_v05_assemblies WHERE accession=?").bind(id).first();
+  return cachedD1Lookup(env.BTED_DB, `v05-genome:${env.BTED_COLLECTION_REVISION || ""}:${id}`, () =>
+    env.BTED_DB.prepare("SELECT * FROM bted_experimental_v05_assemblies WHERE accession=?").bind(id).first());
 }
 async function loadData(env, id) {
+  return cachedD1Lookup(env.BTED_DB, `v05-data:${env.BTED_COLLECTION_REVISION || ""}:${id}`, async () => {
   const [sources,files] = await Promise.all([
     env.BTED_DB.prepare("SELECT * FROM bted_experimental_v05_sources WHERE assembly_accession=? ORDER BY source_id").bind(id).all(),
     env.BTED_DB.prepare("SELECT logical_path,source_id,file_kind,byte_size,sha256,hf_revision FROM bted_experimental_v05_files WHERE assembly_accession=? ORDER BY logical_path").bind(id).all()
   ]);
   return {sources:sources.results || [],files:files.results || []};
+  });
 }
 function toFile(files, needle) {
   return files.find(item=>item.logical_path.endsWith(needle));
@@ -57,13 +60,15 @@ async function experimentalV05Config(request,env,genome) {
   const fai=toFile(files,"/reference/reference.fa.gz.fai");
   const gzi=toFile(files,"/reference/reference.fa.gz.gzi");
   if (!fasta||!fai||!gzi) return response({error:"reference_files_missing"},503);
-  const refTrack={type:"ReferenceSequenceTrack",trackId:"bted_v05_reference",name:"Reference sequence",adapter:{
+  const refTrack={type:"ReferenceSequenceTrack",trackId:"bted_v05_reference",name:"Reference sequence",
+    metadata:referenceTrackMetadata(id,"NCBI",{bases:Object.values(contigs).reduce((a,b)=>a+b,0),contigs:Object.keys(contigs).length},`https://www.ncbi.nlm.nih.gov/datasets/genome/${id}/`),adapter:{
     type:"BgzipFastaAdapter",fastaLocation:uri(request,fasta.logical_path),faiLocation:uri(request,fai.logical_path),gziLocation:uri(request,gzi.logical_path)
   }};
   const tracks=[];
   const gene=toFile(files,"/annotations/genes.gff3.gz");
   if (gene) {
     const t=track(request,id,"Reference gene annotation",gene.logical_path,files,["Reference annotation"],{
+      annotation_source:"NCBI",annotation_type:"Gene annotation",
       reference:`${genome.organism} · ${id}`,reference_name:Object.keys(JSON.parse(genome.contigs_json))[0],
       reference_url:`https://www.ncbi.nlm.nih.gov/datasets/genome/${id}/`,explanation:"NCBI gene annotation.",
       btedDownloads:[{kind:"reference",label:"Reference annotation GFF3",url:uri(request,gene.logical_path).uri,filename:`${id}.genes.gff3.gz`}]
@@ -74,15 +79,17 @@ async function experimentalV05Config(request,env,genome) {
     const endpoint=files.find(f=>f.source_id===s.source_id&&f.logical_path.endsWith("/endpoints.gff3.gz"));
     if(!endpoint)continue;
     const m=JSON.parse(s.metadata_json);
-    const t=track(request,id,`PMID ${s.pmid} · ${s.assay} · 3′ ends`,endpoint.logical_path,files,["Experimental 3' ends"],{
+    const t=track(request,id,endpointTitle(s.pmid, s.assay),endpoint.logical_path,files,["Experimental transcript 3′ ends"],{
       source_id:s.source_id,record_count:s.record_count,
+      ...(m.publication_endpoints ? {btedPublicationMerge:m.publication_endpoints} : {}),
       btedContigCounts:Object.keys(contigs).length===1?{[Object.keys(contigs)[0]]:s.record_count}:m.contig_counts || null,
-      evidence_class:s.evidence_class,assay:s.assay,
+      evidence_class:s.evidence_class,assay:displaySequencingMethod(s.assay),
       paper_title:m.paper_title,title:m.paper_title,pmid:s.pmid,doi:s.doi,
+      authors:m.citation?.authors || "",
       pubmed_url:`https://pubmed.ncbi.nlm.nih.gov/${s.pmid}/`,doi_url:`https://doi.org/${s.doi}`,
       evidence:s.evidence_class,limitations:m.scientific_caveat || "",gff3_url:uri(request,endpoint.logical_path).uri,
       explanation:"Study records counted separately.",
-      btedDownloads:[{kind:"endpoint",label:"3′ end GFF3",url:uri(request,endpoint.logical_path).uri,filename:`${s.source_id}.endpoints.gff3.gz`,source_id:s.source_id}],
+      btedDownloads:[{kind:"endpoint",label:"Transcript 3′ ends (GFF3)",url:uri(request,endpoint.logical_path).uri,filename:`${s.source_id}.endpoints.gff3.gz`,source_id:s.source_id}],
     });
     if(t)tracks.push(t);
   }
@@ -97,7 +104,7 @@ async function experimentalV05Config(request,env,genome) {
   }));
   sessionTracks.unshift({id:"exp_v05_ref",type:"ReferenceSequenceTrack",configuration:refTrack.trackId,
     displays:[{id:"exp_v05_ref_d",type:"LinearReferenceSequenceDisplay",configuration:refTrack.trackId+"-LinearReferenceSequenceDisplay",showTranslation:true,heightPreConfig:120}]});
-  return response({
+  return response(applyPrimaryEndpointClassification(await addProjectionTracks(applyPublicationEndpointMerges({
     plugins:[{name:"BTEDTrackPlugin",esmUrl:new URL(BTED_PLUGIN_PATH,request.url).href}],
     configuration:btedExperimentalTheme(),
     assemblies:[{name:id,displayName:genome.organism,sequence:refTrack}],
@@ -107,7 +114,7 @@ async function experimentalV05Config(request,env,genome) {
       tracks:sessionTracks
     }]},
     metadata:{assembly_accession:id,release_version:VERSION,hf_revision:genome.hf_revision,source_count:sources.length,endpoint_count:genome.endpoint_count,prediction_count:Number(genome.prediction_count || 0)}
-  });
+  }, request, files),request,env,id), primaryCdsAdapter(request, files, id)));
 }
 
 async function experimentalV05PageMetadata(request,env,genome,directory,classifications) {
@@ -117,14 +124,14 @@ async function experimentalV05PageMetadata(request,env,genome,directory,classifi
     const metadata=JSON.parse(source.metadata_json);
     return {
       source_id:source.source_id,assembly_accession:genome.accession,
-      publication_pmid:source.pmid,species:genome.organism,assay_family:source.assay,
+      publication_pmid:source.pmid,species:genome.organism,assay_family:displaySequencingMethod(source.assay),
       evidence_class:source.evidence_class,record_count:source.record_count,
       release_status:"published_standardized",signals:[],
       metadata:{...metadata,title:metadata.paper_title,
         interpretation_note:metadata.scientific_caveat || metadata.interpretation_note,
         raw_data_accessions:(metadata.raw_accessions || metadata.original_experiment_accessions || []).join(";")},
       publication:{pmid:source.pmid,doi:source.doi,paper_title:metadata.paper_title,
-        journal:metadata.journal,published_year:metadata.publication_year,citation:{}}
+        journal:metadata.journal,published_year:metadata.publication_year,citation:metadata.citation || {}}
     };
   });
   return {
@@ -132,7 +139,7 @@ async function experimentalV05PageMetadata(request,env,genome,directory,classifi
     assembly:{accession:genome.accession,organism_name:genome.organism,
       reference_url:`https://www.ncbi.nlm.nih.gov/datasets/genome/${genome.accession}/`,
       directory,classifications,contigs:Object.entries(JSON.parse(genome.contigs_json)).map(([contig_accession,length_bp])=>({contig_accession,length_bp}))},
-    predictions:prediction?{count:Number(genome.prediction_count),method:"BATTER-TPE",reference_scope:"experimental",
+    predictions:prediction?{count:Number(genome.prediction_count),run:genome.prediction_run,revision:genome.prediction_revision,method:"BATTER-TPE",reference_scope:"experimental",
       reference_bases:Object.values(JSON.parse(genome.contigs_json)).reduce((a,b)=>a+b,0),
       reference_contigs:Object.keys(JSON.parse(genome.contigs_json)).length,
       downloads:prediction.metadata.btedDownloads}:null,sources:sourceData,record_count:genome.endpoint_count,
@@ -140,13 +147,15 @@ async function experimentalV05PageMetadata(request,env,genome,directory,classifi
     downloads:[{path:`${genome.accession}/metadata.tsv`,url:`/api/assemblies/${genome.accession}/metadata.tsv`},
       ...files.filter(file=>file.source_id).map(file=>({
         path:`${genome.accession}/sources/${file.source_id}/${file.file_kind}`,
-        url:uri(request,file.logical_path).uri}))]
+        url:uri(request,file.logical_path).uri,bytes:file.byte_size,source_id:file.source_id,
+        pmid:sources.find(source=>source.source_id===file.source_id)?.pmid}))]
   };
 }
 async function fileProxy(request,env,url) {
   const path=url.searchParams.get("path")||"";
   if(!path.startsWith(PREFIX)||path.length>1024||path.includes("..")||path.includes("?")||path.includes("#"))return response({error:"invalid_file"},400);
-  const f=await env.BTED_DB.prepare("SELECT * FROM bted_experimental_v05_files WHERE logical_path=?").bind(path).first();
+  const f=await cachedD1Lookup(env.BTED_DB, `v05-file:${env.BTED_COLLECTION_REVISION || ""}:${path}`, () =>
+    env.BTED_DB.prepare("SELECT * FROM bted_experimental_v05_files WHERE logical_path=?").bind(path).first());
   if(!f || !/^[0-9a-f]{40}$/.test(f.hf_revision))return response({error:"unregistered_file"},404);
   const origin="https://huggingface.co/datasets/liurulong/terminator/resolve/"+f.hf_revision+"/"+VERSION+"/"+path.split("/").map(encodeURIComponent).join("/");
   const range=request.headers.get("range");
@@ -185,10 +194,9 @@ async function experimentalV05Api(request,env) {
   if(match[2]==="config")return experimentalV05Config(request,env,genome);
   const {sources,files}=await loadData(env,genome.accession);
   return response({assembly:{...genome,contigs:JSON.parse(genome.contigs_json),contigs_json:undefined},
-    source_count:sources.length,sources:sources.map(s=>({source_id:s.source_id,record_count:s.record_count,pmid:s.pmid,doi:s.doi,assay:s.assay,evidence_class:s.evidence_class,metadata:JSON.parse(s.metadata_json)})),
+    source_count:sources.length,sources:sources.map(s=>({source_id:s.source_id,record_count:s.record_count,pmid:s.pmid,doi:s.doi,assay:displaySequencingMethod(s.assay),evidence_class:s.evidence_class,metadata:JSON.parse(s.metadata_json)})),
     files:files.map(f=>({...f,url:"/api/experimental-v05/files?path="+encodeURIComponent(f.logical_path)})),hf_revision:genome.hf_revision});
 }
-
 
 // BTED_EXPERIMENTAL_V05_EXTENSION_END
 const PUBLIC_EVIDENCE = new Set([
@@ -201,7 +209,126 @@ const PUBLIC_EVIDENCE = new Set([
 const CURRENT_RELEASE_VERSION = "v0.4.0";
 const RETIRED_RELEASE_ARCHIVE = "data/archive/BTED-v0.2.0.tar.gz";
 const DATA_RELEASE_MANIFEST_PATH = "/assets/data-release.json";
-const BTED_PLUGIN_PATH = "/jbrowse/plugins/bted-track-plugin.js?v=46";
+// A published merge describes one assembly and publication, independently of display names.
+export function applyPublicationEndpointMerges(config, request, files) {
+  const groups = new Map();
+  for (const track of config.tracks || []) {
+    const merge = track.metadata?.btedPublicationMerge;
+    if (track.metadata?.btedAbout?.kind !== "endpoint" || !merge) continue;
+    const key = `${track.assemblyNames?.join("|")}:${merge.paper_key}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(track);
+  }
+  for (const tracks of groups.values()) {
+    const first = tracks[0], merge = first.metadata.btedPublicationMerge;
+    const sourceIds = [...new Set(tracks.flatMap(t => t.metadata.source_ids || [t.metadata.source_id]).filter(Boolean))];
+    // A source-filtered request retains its original source-specific records.
+    if (sourceIds.length !== merge.source_ids.length || !merge.source_ids.every(id => sourceIds.includes(id))) continue;
+    if (tracks.some(t => JSON.stringify(t.metadata.btedPublicationMerge) !== JSON.stringify(merge))) throw dataReleaseError("publication_merge_conflict");
+    const location = path => {
+      const file = files.find(f => f.logical_path === path);
+      if (!file) throw dataReleaseError("publication_merge_file_missing");
+      return file.asset_key ? { uri: assetUrl(request, file.asset_key), locationType: "UriLocation" } : uri(request, path);
+    };
+    const gff = location(merge.logical_path), index = location(merge.logical_path + ".tbi"), download = location(merge.download_path);
+    const sourceDownloads = tracks.flatMap(t => t.metadata.btedDownloads || []);
+    const assays = [...new Set(tracks.flatMap(t => [t.metadata.assay, t.metadata.btedAbout?.assay]).filter(Boolean))];
+    const evidence = [...new Set(tracks.map(t => t.metadata.evidence_class).filter(Boolean))].join(", ");
+    const about = { ...first.metadata.btedAbout, source_ids: sourceIds, record_count: merge.record_count,
+      source_record_count: merge.raw_record_count, assay: assays.join(" / "), evidence,
+      gff3_url: download.uri, explanation: "Unique same-strand endpoints for this publication; original source records are retained in downloads." };
+    delete about.source_id;
+    const metadata = { ...first.metadata, source_ids: sourceIds, record_count: merge.record_count,
+      raw_record_count: merge.raw_record_count, btedContigCounts: merge.contig_counts,
+      btedMergedPublication: merge.paper_key, assay: assays.join(" / "), evidence_class: evidence,
+      GFF3_download: download.uri, logical_path: merge.logical_path, btedAbout: about,
+      btedDownloads: [
+        { kind: "endpoint", label: "Merged unique endpoints GFF3", url: download.uri, filename: `${merge.paper_key}.endpoints.gff3` },
+        { kind: "bed", label: "Merged unique endpoints BED", url: location(merge.bed_path).uri, filename: `${merge.paper_key}.endpoints.bed.gz` },
+        { kind: "provenance", label: "Original records and source mapping", url: location(merge.records_path).uri, filename: `${merge.paper_key}.source-records.jsonl.gz` },
+        ...sourceDownloads.map((d, i) => ({ ...d, label: `Original source ${i + 1} GFF3` })),
+      ] };
+    delete metadata.source_id; delete metadata.btedPublicationMerge;
+    const merged = { ...first, name: `${merge.pmid ? "PMID " + merge.pmid : "DOI " + merge.doi}${assays.length ? " · " + assays.join(" / ") : ""}`,
+      adapter: { type: "Gff3TabixAdapter", gffGzLocation: gff, index: { location: index, indexType: "TBI" } }, metadata };
+    const removed = new Set(tracks.slice(1).map(t => t.trackId));
+    config.tracks = config.tracks.filter(t => !removed.has(t.trackId)).map(t => t === first ? merged : t);
+    for (const view of config.defaultSession?.views || []) {
+      if (view.tracks) view.tracks = view.tracks.filter(t => !removed.has(typeof t.configuration === "string" ? t.configuration : t.configuration?.trackId));
+    }
+  }
+  return config;
+}
+
+export function primaryCdsAdapter(request, files, accession) {
+  const path = `genomes/experimental-only/${accession}/annotations/primary-cds.gff3.gz`;
+  const gff = files.find(file => file.logical_path === path);
+  if (!gff) return null;
+  const index = files.find(file => file.logical_path === path + ".tbi");
+  if (!index) throw dataReleaseError("primary_cds_index_missing");
+  const location = file => file.asset_key
+    ? { uri: assetUrl(request, file.asset_key), locationType: "UriLocation" }
+    : uri(request, file.logical_path);
+  return { type: "Gff3TabixAdapter", gffGzLocation: location(gff),
+    index: { location: location(index), indexType: "TBI" } };
+}
+
+// Only the selector gets this track. The plugin reads its sources on first use.
+function addCombinedEndpoints(config) {
+  const groups = new Map();
+  for (const track of config.tracks || []) {
+    const meta = track.metadata, about = meta?.btedAbout;
+    if (!track.adapter || about?.kind !== 'endpoint' || meta.btedCombined || track.assemblyNames?.length !== 1) continue;
+    const assembly = track.assemblyNames[0];
+    const pmid = String(about.pmid || '').match(/^\d+$/)?.[0];
+    const doi = String(about.doi || about.doi_url || '').replace(/^https?:\/\/doi\.org\//i, '').match(/^10\.\d{4,9}\/\S+$/i)?.[0];
+    if (!pmid && !doi) continue;
+    if (!groups.has(assembly)) groups.set(assembly, []);
+    groups.get(assembly).push({ adapter: track.adapter.endpointAdapter || track.adapter,
+      pmid, doi, method: displaySequencingMethod(about.assay || meta.assay || ''),
+      sources: meta.source_ids || [meta.source_id || track.trackId], origin: meta.original_assembly || assembly });
+  }
+  for (const [assembly, inputs] of groups) {
+    const trackId = `bted_combined_${assembly}`;
+    if (config.tracks.some(t => t.trackId === trackId)) continue;
+    const papers = new Map(inputs.filter(i => i.doi && i.pmid).map(i => [i.doi.toLowerCase(), i.pmid]));
+    for (const input of inputs) input.study = input.pmid || papers.get(input.doi.toLowerCase()) || input.doi.toLowerCase();
+    if (new Set(inputs.map(i => i.study)).size < 2) continue;
+    config.tracks.push({ type: 'FeatureTrack', trackId, name: 'Combined transcript 3′ ends',
+      category: [config.tracks.find(t => t.metadata?.btedAbout?.kind === 'endpoint' && t.assemblyNames?.includes(assembly))?.category?.[0] || 'Experimental transcript 3′ ends'],
+      assemblyNames: [assembly], adapter: { inputs },
+      displays: [btedExperimentalDisplay(trackId + '_display', 'endpoint')],
+      metadata: { btedCombined: true, btedAbout: { kind: 'endpoint', assembly,
+        assay: [...new Set(inputs.map(i => i.method).filter(Boolean))].join(' / '),
+        evidence: 'Distinct transcript 3′ ends across studies' },
+        btedDownloads: ['gff3','bed'].map(format => ({ kind: format === 'bed' ? 'bed' : 'endpoint',
+          label: `Combined transcript 3′ ends (${format.toUpperCase()})`, combined: format,
+          filename: `${assembly}.combined.${format}` })) } });
+  }
+}
+
+export function applyPrimaryEndpointClassification(config, cdsAdapter = null) {
+  addCombinedEndpoints(config);
+  for (const track of config.tracks || []) {
+    if (!track.adapter || !["endpoint", "prediction"].includes(track.metadata?.btedAbout?.kind) || track.adapter.type === "BTEDPrimaryEndpointAdapter") continue;
+    const annotation = config.tracks.find(candidate => candidate.metadata?.btedAbout?.kind === "reference"
+      && candidate.assemblyNames?.some(name => track.assemblyNames?.includes(name)));
+    const assembly = config.assemblies?.find(candidate => track.assemblyNames?.includes(candidate.name));
+    track.adapter = { type: "BTEDPrimaryEndpointAdapter", endpointAdapter: track.adapter,
+      ...(track.metadata.btedDeduplicateSites ? { deduplicateSites: true } : {}),
+      ...(track.metadata.btedReferenceMap ? { referenceMap: track.metadata.btedReferenceMap } : {}),
+      ...(cdsAdapter || annotation?.adapter ? { annotationAdapter: cdsAdapter || annotation.adapter } : {}),
+      ...(assembly?.sequence?.adapter ? { sequenceAdapter: assembly.sequence.adapter } : {}) };
+  }
+  return config;
+}
+
+const BTED_PLUGIN_PATH = "/jbrowse/plugins/bted-track-plugin.js?v=78";
+
+function referenceTrackMetadata(assembly, source, reference = {}, referenceUrl = "") {
+  return { btedAbout: { kind: "sequence", assembly, evidence: source,
+    bases: reference.bases, contigs: reference.contigs, reference_url: referenceUrl } };
+}
 
 function btedExperimentalDisplay(displayId,kind) {
   const renderer={type:"SvgFeatureRenderer",color1:"jexl:btedStrandColor(feature)",color2:"jexl:btedStrandColor(feature)"};
@@ -210,8 +337,270 @@ function btedExperimentalDisplay(displayId,kind) {
     : {type:"LinearBasicDisplay",displayId,height:130,filter:{genes:"only"},jexlFilters:["get(feature,'type')!='region'"],renderer:{...renderer,showDescriptions:false,labels:{name:"jexl:btedAnnotationLabel(feature)"},mouseover:"jexl:btedAnnotationTooltip(feature)"}};
 }
 function btedExperimentalTheme() {
-  return {theme:{palette:{primary:{main:"#343674"},secondary:{main:"#6660a9"},tertiary:{main:"#eeedf9"}},
+  return {theme:{palette:{primary:{main:"#1E4E79"},secondary:{main:"#475569"},tertiary:{main:"#EEF4FA"},
+    text:{primary:"#0F172A",secondary:"#64748B"},background:{default:"#F8FAFC",paper:"#FFFFFF"},divider:"#E2E8F0"},
     typography:{fontFamily:'"Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif'}}};
+}
+
+async function referenceProjections(env) {
+  if (env.BTED_REFERENCE_PROJECTIONS !== "on") return [];
+  return cachedD1Lookup(env.BTED_DB, `reference-projections:${env.BTED_COLLECTION_REVISION}`, async () => {
+    const { results } = await env.BTED_DB.prepare("SELECT source_accession,target_accession,descriptor_json FROM bted_reference_projections WHERE active=1 ORDER BY source_accession").bind().all();
+    return results.map(row => ({ ...JSON.parse(row.descriptor_json), source_assembly:row.source_accession, target_assembly:row.target_accession }));
+  });
+}
+
+function projectionReferenceStatus(accession, projections) {
+  const outgoing = projections.filter(p => p.source_assembly === accession);
+  return { status:outgoing.length ? "original" : "unified", targets:outgoing.map(p => p.target_assembly),
+    sources:projections.filter(p => p.target_assembly === accession).map(p => p.source_assembly) };
+}
+
+async function projectedStudySources(groups, env) {
+  if (!groups.length) return [];
+  const ids = [...new Set(groups.flatMap(g => g.source_ids))], pmids = [...new Set(groups.map(g => g.pmid))];
+  const placeholders = ids.map(() => "?").join(",");
+  const [legacy, extension, papers, accessions] = await Promise.all([
+    env.BTED_DB.prepare(`SELECT source_id,assembly_accession,publication_pmid,assay_family,evidence_class,metadata_json FROM sources WHERE release_version=? AND source_id IN (${placeholders})`).bind(CURRENT_RELEASE_VERSION,...ids).all(),
+    env.BTED_EXPERIMENTAL_V05 === "on" ? env.BTED_DB.prepare(`SELECT source_id,assembly_accession,pmid AS publication_pmid,doi,assay AS assay_family,evidence_class,metadata_json FROM bted_experimental_v05_sources WHERE source_id IN (${placeholders})`).bind(...ids).all() : {results:[]},
+    env.BTED_DB.prepare(`SELECT * FROM publications WHERE pmid IN (${pmids.map(() => "?").join(",")})`).bind(...pmids).all(),
+    env.BTED_DB.prepare(`SELECT source_id,accession,external_url FROM source_accessions WHERE release_version=? AND source_id IN (${placeholders}) ORDER BY ordinal,accession`).bind(CURRENT_RELEASE_VERSION,...ids).all(),
+  ]);
+  const originals = new Map([...legacy.results,...extension.results].map(row => [row.source_id,{...row,metadata:JSON.parse(row.metadata_json || "{}")} ]));
+  return groups.map(group => {
+    const sources = group.source_ids.map(id => originals.get(id));
+    if (sources.some(s => !s || s.assembly_accession !== group.source_assembly || String(s.publication_pmid) !== String(group.pmid))) throw new Error("projection_source_metadata_missing");
+    const first = sources[0], original = first.metadata, metadata = {};
+    for (const field of ["sample_strain","genotype","conditions","replicate_label","replicate_type","sample_id","endpoint_scope"])
+      if (original[field] && sources.every(s => s.metadata[field] === original[field])) metadata[field] = original[field];
+    metadata.raw_data_accessions = [...new Set(sources.flatMap(s => String(s.metadata.raw_data_accessions || (s.metadata.raw_accessions || s.metadata.original_experiment_accessions || []).join(';')).split(/[;,\s]+/)).filter(Boolean))].join(';');
+    const rawLinks = sources.flatMap(s => Array.isArray(s.metadata.raw_data_links) ? s.metadata.raw_data_links : []);
+    rawLinks.push(...accessions.results.filter(r => group.source_ids.includes(r.source_id)).map(r => ({accession:r.accession,url:r.external_url})));
+    metadata.raw_data_links = [...new Map(rawLinks.filter(r => r.accession).map(r => [r.accession+'|'+r.url,r])).values()];
+    const paper = papers.results.find(p => String(p.pmid) === String(group.pmid));
+    const publication = paper ? {...paper,citation:JSON.parse(paper.citation_json || "{}")} : {
+      pmid:group.pmid,doi:first.doi || original.doi,paper_title:original.paper_title || original.title,
+      journal:original.journal,published_year:original.publication_year,citation:original.citation || {}};
+    return {source_id:`projection_${group.source_assembly}_${group.pmid}`,assembly_accession:group.target_assembly,
+      publication_pmid:group.pmid,assay_family:displaySequencingMethod(group.assay),evidence_class:first.evidence_class,
+      record_count:group.record_count,release_status:"published_standardized",signals:[],metadata,publication,
+      coordinate_projection:{method:"UCSC liftOver",source_assembly:group.source_assembly,target_assembly:group.target_assembly,
+        original_source_ids:group.source_ids,unique_count:group.unique_count,
+        downloads:[{label:"GFF3",url:group.gff3_url,file:"endpoints.gff3.gz"},{label:"BED",url:group.bed_url,file:"endpoints.bed.gz"},
+          {label:"Original coordinates",url:group.map_url,file:"source-records.jsonl.gz"}]}};
+  });
+}
+
+// The same release asset supplies the bulk download and every unified genome.
+const curatedDownload = Symbol("curatedDownload");
+async function curatedExport(env, name) {
+  return cachedD1Lookup(env.BTED_DB, "export:" + env.BTED_COLLECTION_REVISION + ":" + name, async () => {
+    const row = await env.BTED_DB.prepare("SELECT payload FROM bted_curated_exports WHERE name = ?").bind(name).first();
+    if (!row) throw new Error("curated_metadata_missing");
+    if (name === "archive-roles.json") return row.payload;
+    const records = JSON.parse(row.payload);
+    const keys = Object.keys(records[0]);
+    return [keys.join("\t"), ...records.map(record => keys.map(key => record[key]).join("\t"))].join("\n") + "\n";
+  });
+}
+
+// Keep archive identifiers in the source registry, not in public TSVs.
+function publicMetadataTsv(text, env) {
+  const lines = text.replace(/\r?\n$/, "").split(/\r?\n/);
+  const columns = lines[0].split("\t");
+  const index = columns.indexOf("raw_data_accessions");
+  if (index < 0) return text;
+  return lines.map(line => {
+    const fields = line.split("\t");
+    const key = fields[columns.indexOf("assembly")] + ":" + fields[columns.indexOf("pmid")];
+    const entry = env.BTED_STUDY_COUNTS?.[key];
+    const count = columns.indexOf("record_count");
+    if (entry && Number(fields[count]) === entry.raw) fields[count] = String(entry.unique);
+    fields.splice(index, 1);
+    return fields.join("\t");
+  }).join("\n") + "\n";
+}
+
+async function curatedRows(env, accession, status) {
+  if (env.BTED_CURATED_METADATA !== "on") return null;
+  const catalog = await cachedD1Lookup(env.BTED_DB, "curated:" + env.BTED_COLLECTION_REVISION, async () => {
+    const [text, roles] = await Promise.all([curatedExport(env, "experimental-metadata.tsv"), curatedExport(env, "archive-roles.json")]);
+    const [header, ...lines] = text.replace(/\r?\n$/, "").split(/\r?\n/);
+    const columns = header.split("\t"), byAssembly = new Map(), rules = JSON.parse(roles);
+    for (const line of lines) {
+      const fields = line.split("\t");
+      const get = key => fields[columns.indexOf(key)];
+      const id = get("assembly"), pmid = get("pmid");
+      if (!byAssembly.has(id)) byAssembly.set(id, new Map());
+      const raw = get("raw_data_accessions");
+      const ids = raw.split(/[;,\s]+/).filter(Boolean);
+      const rule = rules[pmid + ":" + id] || rules[pmid] || {};
+      byAssembly.get(id).set(pmid, {line, ids, raw, rule, assay:get("assay"), conditions:get("conditions")});
+    }
+    return {header, byAssembly};
+  });
+  const original = status?.status === "original";
+  const rows = catalog.byAssembly.get(original ? status.targets[0] : accession);
+  if (!rows) throw new Error("curated_reference_missing");
+  return {header:catalog.header, rows, original};
+}
+
+function archiveLink(accession, data_role) {
+  const id = encodeURIComponent(accession);
+  const url = /^GS[EM]\d+$/.test(accession) ? "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=" + id
+    : accession.startsWith("E-MTAB-") ? "https://www.ebi.ac.uk/biostudies/arrayexpress/studies/" + id
+    : "https://www.ebi.ac.uk/ena/browser/view/" + id;
+  return {accession, data_role, url};
+}
+
+function archiveFields(row) {
+  const {ids, raw, rule} = row;
+  const links = ids.map(id => archiveLink(id, rule.reused ? "reused" : "primary_3prime"));
+  const related = Object.entries(rule.related || {}).flatMap(([role, values]) =>
+    values.map(id => archiveLink(id, role)));
+  return {raw_data_accessions:raw, raw_data_links:links, related_archives:related,
+    archive_note:rule.note || "", ...(rule.reused ? {reused_data_accessions:ids, sequencing_origin:"reused"} : {}),
+    ...(rule.conflict ? {coordinate_review_status:"unverified", reported_reference:rule.conflict[0],
+      signal_header_reference:rule.conflict[1]} : {})};
+}
+
+async function curatePage(data, env) {
+  const table = await curatedRows(env, data.assembly.accession, data.reference_status);
+  if (!table) return data;
+  const sources = [...data.sources, ...data.projected_studies];
+  const counts = new Map();
+  for (const s of sources) {
+    const pmid = String(s.publication_pmid), row = table.rows.get(pmid);
+    if (!row || s.release_status !== "published_standardized" || !Number(s.record_count)) continue;
+    counts.set(pmid, (counts.get(pmid) || 0) + Number(s.record_count));
+    if (row.assay) s.assay_family = row.assay;
+    const m = s.metadata = {...s.metadata};
+    if (row.conditions && !m.conditions) m.conditions = row.conditions;
+    if (!Object.keys(row.rule).length && !s.coordinate_projection && !table.original) continue;
+    Object.assign(m, archiveFields(row));
+    for (const key of ["raw_accessions","original_experiment_accessions"]) if (key in m) m[key] = row.ids;
+    if (row.rule.tables) m.endpoint_source = row.rule.tables[s.source_id] || row.rule.note;
+    if (s.coordinate_projection) m.sequencing_origin = "projected";
+  }
+  // Preserve source counts for provenance. Public cards count sites within each publication.
+  data.publication_counts = {};
+  for (const [pmid, raw] of counts) {
+    const entry = env.BTED_STUDY_COUNTS?.[data.assembly.accession + ":" + pmid];
+    if (entry?.raw === raw) data.publication_counts[pmid] = entry.unique;
+  }
+  const lines = [table.header];
+  for (const [pmid, row] of table.rows) {
+    if (!table.original) { lines.push(row.line); continue; }
+    if (!counts.has(pmid)) continue;
+    const fields = row.line.split("\t"), names = table.header.split("\t");
+    const taxonomy = data.assembly.classifications?.records?.find(r => r.system === "ncbi");
+    fields[names.indexOf("assembly")] = data.assembly.accession;
+    fields[names.indexOf("record_count")] = String(counts.get(pmid));
+    fields[names.indexOf("species")] = sources.find(s => String(s.publication_pmid) === pmid)?.species || "";
+    fields[names.indexOf("NCBI_taxonomy_taxid")] = taxonomy?.tax_id || "";
+    const taxIndex = names.includes("taxonomy") ? names.indexOf("taxonomy") : names.indexOf("taxonomy_lineage");
+    if (taxIndex >= 0) fields[taxIndex] = taxonomy ? taxonomyString(taxonomy) : "";
+    lines.push(fields.join("\t"));
+  }
+  if (lines.length === 1) throw new Error("curated_rows_missing");
+  data[curatedDownload] = publicMetadataTsv(lines.join("\n") + "\n", env);
+  return data;
+}
+
+async function curateTracks(config, env, accession) {
+  const status = config.metadata?.reference_status || (env.BTED_CURATED_METADATA === "on"
+    ? projectionReferenceStatus(accession, await referenceProjections(env)) : null);
+  const table = await curatedRows(env, accession, status);
+  if (!table) return config;
+  for (const track of config.tracks) {
+    const meta = track.metadata, about = meta?.btedAbout;
+    if (!["endpoint", "signal"].includes(about?.kind)) continue;
+    const pmid = String(about.pmid || meta.pmid);
+    const entry = env.BTED_STUDY_COUNTS?.[accession + ":" + pmid];
+    if (about.kind === "endpoint" && entry?.contigs && Number(about.record_count) === entry.raw) {
+      meta.btedDeduplicateSites = true;
+      meta.btedContigCounts = entry.contigs;
+      about.source_record_count = entry.raw;
+      meta.record_count = about.record_count = entry.unique;
+    }
+    const row = table.rows.get(pmid);
+    if (about.kind === "endpoint" && row?.assay) {
+      meta.assay = about.assay = row.assay;
+      track.name = endpointTitle(pmid, row.assay);
+    }
+    if (!row || (!Object.keys(row.rule).length && !meta.original_assembly && !table.original)) continue;
+    if (about.kind === "signal") {
+      const direct = String(about.sample_id || about.raw_data_accessions || "").split(/[,;\s]+/).filter(Boolean);
+      const links = direct.filter(id => /^GSM\d+$/.test(id) || row.ids.includes(id)).map(id => archiveLink(id, "primary_3prime"));
+      Object.assign(about, {raw_data_accessions:links.map(l => l.accession).join(";"), raw_data_url:links[0]?.url || "", archive_note:row.rule.note || ""});
+      Object.assign(meta, {raw_data_accessions:about.raw_data_accessions, raw_data_links:links.map(l => l.url).join(" ; ")});
+      continue;
+    }
+    const fields = archiveFields(row);
+    if (meta.original_assembly) fields.sequencing_origin = "projected";
+    Object.assign(about, fields, {raw_data_url:fields.raw_data_links[0]?.url || ""});
+    Object.assign(meta, {raw_data_accessions:row.raw, raw_data_links:fields.raw_data_links.map(l => l.url).join(" ; ")});
+  }
+  return config;
+}
+
+async function projectionPageMetadata(data, env) {
+  if (env.BTED_REFERENCE_PROJECTIONS !== "on") return data;
+  const projections = await referenceProjections(env), accession = data.assembly.accession;
+  data.reference_status = projectionReferenceStatus(accession, projections);
+  data.projected_sources = projections.filter(p => p.target_assembly === accession).flatMap(p => p.groups);
+  // Projections are views of existing experiments, not additional source records.
+  data.projected_record_count = data.projected_sources.reduce((n,g) => n + g.record_count,0);
+  data.projected_studies = await projectedStudySources(data.projected_sources,env);
+  const visibleSources = [...(data.sources || []),...data.projected_studies].filter(s => s.release_status === "published_standardized" && Number(s.record_count)>0);
+  data.study_view = {record_count:Number(data.record_count)+data.projected_record_count,
+    study_count:data.projected_studies.length ? new Set(visibleSources.map(s => s.publication_pmid)).size : data.study_count};
+  const projectedDownloads = await Promise.all(data.projected_studies.flatMap(s => s.coordinate_projection.downloads.map(async f => {
+    const asset = await publicAsset(env, CURRENT_RELEASE_VERSION, decodeURIComponent(f.url.split('/').pop()));
+    return {path:`${accession}/projections/${s.coordinate_projection.source_assembly}/PMID_${s.publication_pmid}/${f.file}`,
+      url:f.url,bytes:asset?.byte_size,pmid:s.publication_pmid,original_reference:s.coordinate_projection.source_assembly};
+  })));
+  data.downloads = [...(data.downloads || []),...projectedDownloads];
+  return curatePage(data, env);
+}
+
+function predictionTracksLast(config) {
+  const ids = new Set(config.tracks.filter(track => track.metadata?.btedAbout?.kind === "prediction").map(track => track.trackId));
+  config.tracks.sort((a, b) => Number(ids.has(a.trackId)) - Number(ids.has(b.trackId)));
+  const predicted = track => ids.has(typeof track.configuration === "string" ? track.configuration : track.configuration?.trackId);
+  for (const view of config.defaultSession?.views || []) view.tracks?.sort((a, b) => Number(predicted(a)) - Number(predicted(b)));
+  return config;
+}
+
+async function addProjectionTracks(config, request, env, accession) {
+  if (env.BTED_REFERENCE_PROJECTIONS !== "on") return predictionTracksLast(config);
+  const projections = await referenceProjections(env);
+  config.metadata = { ...config.metadata, reference_status:projectionReferenceStatus(accession,projections) };
+  const assembly = config.assemblies?.[0];
+  for (const group of projections.filter(p => p.target_assembly === accession).flatMap(p => p.groups)) {
+    const id = `bted_projected_${group.source_assembly.replaceAll('.','_')}_${group.pmid}`;
+    if (config.tracks.some(t => t.trackId === id)) continue;
+    const full = path => new URL(path,request.url).href;
+    const downloads = [{kind:"endpoint",label:"Mapped transcript 3′ ends (GFF3)",url:full(group.gff3_url),filename:`${id}.gff3.gz`},
+      {kind:"endpoint",label:"Mapped transcript 3′ ends (BED)",url:full(group.bed_url),filename:`${id}.bed.gz`},
+      {kind:"metadata",label:"Original-coordinate mapping",url:full(group.map_url),filename:`${id}.source-records.jsonl.gz`}];
+    const track = {type:"FeatureTrack",trackId:id,name:endpointTitle(group.pmid, group.assay),
+      assemblyNames:[assembly.name],category:["Experimental transcript 3′ ends"],
+      adapter:{type:"Gff3TabixAdapter",gffGzLocation:{uri:full(group.gff3_url)},index:{location:{uri:full(group.index_url)},indexType:"TBI"}},
+      displays:[btedExperimentalDisplay(id+"_display","endpoint")],
+      metadata:{source_ids:group.source_ids,record_count:group.unique_count,source_record_count:group.record_count,
+        reference_origin:"projected",original_assembly:group.source_assembly,btedContigCounts:group.contig_counts,btedDownloads:downloads,
+        btedAbout:{kind:"endpoint",assembly:accession,pmid:group.pmid,assay:displaySequencingMethod(group.assay),
+          record_count:group.unique_count,reference:group.source_assembly,
+          pubmed_url:`https://pubmed.ncbi.nlm.nih.gov/${group.pmid}/`,
+          evidence:"Experimental transcript 3′ ends mapped to this reference",
+          explanation:`Mapped from ${group.source_assembly}. Original coordinates and source records remain available.`,
+          limitations:"Coordinate projection; this is not an additional experiment on the target reference."}}};
+    config.tracks.push(track);
+    for (const view of config.defaultSession?.views || []) view.tracks.push({id:id+"_view",type:"FeatureTrack",configuration:id,
+      displays:[{id:id+"_view_display",type:"LinearBasicDisplay",configuration:track.displays[0].displayId}]});
+  }
+  return curateTracks(predictionTracksLast(config), env, accession);
 }
 
 const HF_DATA_ASSET_PATTERN = /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/([0-9a-f]{40})\/(v0\.3\.0|v0\.4\.0|v0\.5\.0)\/(.+)$/;
@@ -232,7 +621,8 @@ function trackCitation(track) {
 
 function publicSourceMetadata(source) {
   const { used_for_batter_augmentation: _unused, metadata_json, ...fields } = source;
-  return { ...fields, metadata: JSON.parse(metadata_json || "null") };
+  const assay_family = displaySequencingMethod(fields.assay_family);
+  return { ...fields, assay_family, metadata: JSON.parse(metadata_json || "null") };
 }
 
 const RESPONSE_HEADERS = [
@@ -350,23 +740,27 @@ function dataReleaseErrorResponse(error) {
   return json({ error: code }, 503, { "cache-control": "no-store" });
 }
 
-async function fixedDataReleaseManifest(env, request) {
-  if (env.BTED_D1_ONLY === "on") {
-    return cachedD1Lookup(env.BTED_DB, `asset-registry:${CURRENT_RELEASE_VERSION}`, async () => {
-      const rows = await allAssets(env, CURRENT_RELEASE_VERSION, null, null);
-      const assets = {};
-      for (const row of rows) {
-        const origin = HF_DATA_ASSET_PATTERN.exec(row.origin_url || "");
-        if (!origin || decodePath(origin[3]) !== row.logical_path || !safeLogicalPath(row.logical_path)
-            || !SHA256_PATTERN.test(row.sha256) || !Number.isSafeInteger(row.byte_size) || row.byte_size < 0) {
-          throw dataReleaseError("data_release_manifest_invalid");
-        }
-        assets[row.logical_path] = { url: row.origin_url, revision: origin[1], asset_kind: row.asset_kind,
-          byte_size: row.byte_size, sha256: row.sha256, fallback_url: `/api/assets/${encodeURIComponent(row.asset_key)}` };
-      }
-      return { releaseVersion: CURRENT_RELEASE_VERSION, assets };
-    });
+function registeredDataManifest(rows) {
+  const assets = {};
+  for (const row of rows) {
+    const origin = HF_DATA_ASSET_PATTERN.exec(row.origin_url || "");
+    if (!origin || decodePath(origin[3]) !== row.logical_path || !safeLogicalPath(row.logical_path)
+        || !SHA256_PATTERN.test(row.sha256) || !Number.isSafeInteger(row.byte_size) || row.byte_size < 0) {
+      throw dataReleaseError("data_release_manifest_invalid");
+    }
+    assets[row.logical_path] = { url: row.origin_url, revision: origin[1], asset_kind: row.asset_kind,
+      byte_size: row.byte_size, sha256: row.sha256, fallback_url: `/api/assets/${encodeURIComponent(row.asset_key)}` };
   }
+  return { releaseVersion: CURRENT_RELEASE_VERSION, assets };
+}
+
+async function fixedDataReleaseManifest(env, request, registrations) {
+  if (env.BTED_D1_ONLY === "on") {
+    if (registrations) return registeredDataManifest(registrations);
+    return cachedD1Lookup(env.BTED_DB, `asset-registry:${CURRENT_RELEASE_VERSION}`, async () =>
+      registeredDataManifest(await allAssets(env, CURRENT_RELEASE_VERSION, null, null)));
+  }
+
   if (!env.ASSETS || typeof env.ASSETS.fetch !== "function") {
     throw dataReleaseError("data_release_manifest_missing");
   }
@@ -494,8 +888,10 @@ async function allAssets(env, releaseVersion, accession, sourceId) {
     params.push(sourceId);
   }
   sql += " ORDER BY asset_kind, logical_path";
-  const result = await env.BTED_DB.prepare(sql).bind(...params).all();
-  return result.results || [];
+  return cachedD1Lookup(env.BTED_DB, `assets:${releaseVersion}:${accession || ""}:${sourceId || ""}`, async () => {
+    const result = await env.BTED_DB.prepare(sql).bind(...params).all();
+    return result.results || [];
+  });
 }
 
 async function sourceAccessions(env, releaseVersion, sourceId) {
@@ -525,7 +921,7 @@ async function experimentalPageMetadata(env, release, accession, request) {
       const directory=await env.BTED_DB.prepare("SELECT d.* FROM hf_directory_genomes d WHERE d.version=? AND d.genome_id=?")
         .bind(JSON.parse(collection.summary_json).storage_version || collection.version,accession).first();
       if (!directory) return null;
-      return experimentalV05PageMetadata(request,env,genome,directory,await collectionTaxonomies(env,collection,accession));
+      return projectionPageMetadata(await experimentalV05PageMetadata(request,env,genome,directory,await collectionTaxonomies(env,collection,accession)),env);
     }
   }
   const assembly = await env.BTED_DB.prepare("SELECT * FROM assemblies WHERE release_version = ? AND accession = ?")
@@ -576,9 +972,9 @@ async function experimentalPageMetadata(env, release, accession, request) {
       const files = ["prediction.bed", "prediction.gff3.gz"].map(name => {
         const asset = assets.find(a => a.logical_path === root + name && Number(a.is_public) === 1);
         if (!asset) throw new Error("prediction_asset_missing");
-        return {label: name.endsWith('.bed') ? 'Prediction BED' : 'Prediction GFF3', url:`/api/assets/${encodeURIComponent(asset.asset_key)}`};
+        return {label: name.endsWith('.bed') ? 'Prediction BED' : 'Prediction GFF3', url:`/api/assets/${encodeURIComponent(asset.asset_key)}`,bytes:asset.byte_size};
       });
-      predictions = {count:Number(directory.predictions),method:'BATTER-TPE',reference_scope:published.length?'experimental':'registered_reference',
+      predictions = {count:Number(directory.predictions),run:assembly.prediction_run,revision:assembly.prediction_revision,method:'BATTER-TPE',reference_scope:published.length?'experimental':'registered_reference',
         reference_bases:contigs.results.reduce((n,r)=>n+Number(r.length_bp),0),reference_contigs:contigs.results.length,downloads:files};
     } else {
       const response = await batterApi(request, env, [null, accession], true);
@@ -587,10 +983,10 @@ async function experimentalPageMetadata(env, release, accession, request) {
       if (m.feature_counts.tes_prediction !== Number(directory.predictions)) throw new Error("prediction_count_mismatch");
       predictions = {count:m.feature_counts.tes_prediction,method:'BATTER',reference_scope:'verified_computational',
         reference_bases:m.reference.bases,reference_contigs:m.reference.contigs,
-        downloads:[{label:'Prediction GFF3',url:`/api/collections/gem/${accession}/files/prediction.gff3.gz?revision=${m.revision}`}]};
+        downloads:[{label:'Prediction GFF3',url:`/api/collections/gem/${accession}/files/prediction.gff3.gz?revision=${m.revision}`,bytes:m.browser_files['prediction.gff3.gz'].bytes}]};
     }
   }
-  return {
+  return projectionPageMetadata({
     release_version: release.release_version, metadata_source: "d1",
     assembly: { ...assembly, directory, classifications, contigs: contigs.results }, predictions, sources: data,
     record_count: published.reduce((sum, source) => sum + Number(source.record_count), 0),
@@ -598,27 +994,41 @@ async function experimentalPageMetadata(env, release, accession, request) {
     downloads: [
       { path: `${accession}/metadata.tsv`, url: `/api/assemblies/${encodeURIComponent(accession)}/metadata.tsv` },
       ...assets.filter(asset => paths.has(asset.logical_path) && ["gff3", "tsv"].includes(asset.asset_kind))
-        .map(asset => ({ path: asset.logical_path.replace(/^genomes\//, ""), url: `/api/assets/${encodeURIComponent(asset.asset_key)}` })),
+        .map(asset => ({ path: asset.logical_path.replace(/^genomes\//, ""), url: `/api/assets/${encodeURIComponent(asset.asset_key)}`,
+          bytes:asset.byte_size,source_id:asset.source_id,pmid:data.find(s=>s.source_id===asset.source_id)?.publication_pmid || asset.logical_path.match(/PMID_(\d+)/)?.[1] })),
     ],
-  };
+  },env);
 }
 
 function experimentalMetadataTsv(data) {
+  if (data[curatedDownload]) return data[curatedDownload];
   const classification = data.assembly.classifications;
   const primary = classification?.records.find(r => r.system === classification.default_system && r.taxonomy_version === classification.default_version);
-  const gtdb = classification?.records.find(r => r.system === "gtdb" && r.taxonomy_version === "R207.0");
-  const rows = data.sources.map(source => ({ ...source.metadata,
-    source_id: source.source_id, pmid: source.publication_pmid, assembly: source.assembly_accession,
-    species: source.species, assay: source.assay_family, record_count: source.record_count,
-    title: source.publication?.paper_title || source.metadata?.title || "",
-    evidence_class: source.evidence_class, release_status: source.release_status,
-    taxonomy_system: primary?.system, taxonomy_version: primary?.taxonomy_version,
-    taxonomy_status: primary?.status, taxonomy_taxid: primary?.tax_id,
-    taxonomy_lineage: primary ? taxonomyString(primary) : "",
-    taxonomy_retrieved_at: primary?.retrieved_at, taxonomy_source_url: primary?.source_url,
-    gtdb_r207_status: gtdb?.status, gtdb_r207_lineage: gtdb ? taxonomyString(gtdb) : "", gtdb_r207_source_url: gtdb?.source_url,
-  }));
-  const columns = [...new Set(rows.flatMap(row => Object.keys(row)))].filter(key => !["article_license", "known_limitations"].includes(key));
+  const columns = ["pmid", "doi", "title", "authors", "journal", "publication_year",
+    "assembly", "species", "assay", "record_count", "sample_strain", "genotype", "conditions",
+    "replicate_label", "replicate_type", "samples",
+    "scientific_caveat", "coordinate_processing", "original_reference", "taxonomy_system",
+    "taxonomy_taxid", "taxonomy"];
+  const select = (record, keys) => Object.fromEntries(keys.filter(key => record[key] !== undefined).map(key => [key, record[key]]));
+  const rows = [...data.sources,...(data.projected_studies || [])].map(source => {
+    const m = source.metadata || {}, paper = source.publication || {};
+    return {
+    pmid: source.publication_pmid, assembly: source.assembly_accession,
+    species: source.species, assay: displaySequencingMethod(source.assay_family), record_count: source.record_count,
+    title: paper.paper_title || m.title || m.paper_title,
+    doi: paper.doi || m.doi, authors: paper.citation?.authors || m.citation?.authors,
+    journal: paper.journal || m.journal, publication_year: paper.published_year || m.publication_year,
+    ...select(m, ["sample_strain", "genotype", "replicate_label", "replicate_type"]),
+    conditions: m.conditions || [...new Set((m.samples || []).map(s => s.condition?.trim()).filter(Boolean))].join("; "),
+    samples: m.samples?.map(sample => select(sample, ["assay", "condition", "replicate"])),
+    scientific_caveat: [m.scientific_caveat || m.interpretation_note,
+      m.coordinate_review_status === "unverified" ? "Independent verification of the original coordinate convention is not recorded." : ""].filter(Boolean).join(" "),
+    coordinate_processing: source.coordinate_projection?.method, original_reference: source.coordinate_projection?.source_assembly,
+    taxonomy_system: primary?.system,
+    taxonomy_taxid: primary?.tax_id,
+    taxonomy: primary ? taxonomyString(primary) : "",
+    };
+  });
   const cell = value => String(typeof value === "object" && value !== null ? JSON.stringify(value) : value ?? "").replace(/[\t\r\n]+/g, " ");
   return columns.join("\t") + "\n" + rows.map(row => columns.map(key => cell(row[key])).join("\t")).join("\n") + "\n";
 }
@@ -653,12 +1063,6 @@ async function trackRows(env, releaseVersion, accession, sourceId) {
 async function sourcePayload(request, env, release, sourceId) {
   const source = await sourceRow(env, release.release_version, sourceId);
   if (!source) return null;
-  let dataManifest;
-  try {
-    dataManifest = await fixedDataReleaseManifest(env, request);
-  } catch (error) {
-    return dataReleaseErrorResponse(error);
-  }
   const [paper, accessions, assets, tracks, assemblyAssets] = await Promise.all([
     publication(env, source.publication_pmid),
     sourceAccessions(env, release.release_version, sourceId),
@@ -666,6 +1070,12 @@ async function sourcePayload(request, env, release, sourceId) {
     trackRows(env, release.release_version, null, sourceId),
     allAssets(env, release.release_version, source.assembly_accession, null),
   ]);
+  let dataManifest;
+  try {
+    dataManifest = await fixedDataReleaseManifest(env, request, [...assets, ...assemblyAssets]);
+  } catch (error) {
+    return dataReleaseErrorResponse(error);
+  }
   const browserAvailable = tracks.some((track) => publicBrowserAvailable(source, track, assemblyAssets));
   const studyGff3 = source.record_root
     ? assemblyAssets.find((asset) => asset.logical_path === source.record_root && asset.asset_kind === "gff3")
@@ -683,7 +1093,7 @@ async function sourcePayload(request, env, release, sourceId) {
     : assets;
   const publicSource = publicSourceMetadata(source);
   const links = {
-    bted_record: `/genomes/${encodeURIComponent(source.assembly_accession)}.html?source_id=${encodeURIComponent(sourceId)}`,
+    bted_record: `/experimental/${encodeURIComponent(source.assembly_accession)}?source_id=${encodeURIComponent(sourceId)}`,
   };
   if (source.release_status === "published_standardized" && Number(source.record_count) > 0) {
     if (gff3Url) links.gff3_download = gff3Url;
@@ -751,25 +1161,24 @@ async function assemblyPayload(request, env, release, accession) {
     "SELECT * FROM assemblies WHERE release_version = ? AND accession = ?",
   ).bind(release.release_version, accession).first();
   if (!assembly) return null;
-  let dataManifest;
-  try {
-    dataManifest = await fixedDataReleaseManifest(env, request);
-  } catch (error) {
-    return dataReleaseErrorResponse(error);
-  }
-  const [contigs, tracks, assets, registeredAssets, endpointCount] = await Promise.all([
+  const [contigs, tracks, assets, endpointCount] = await Promise.all([
     env.BTED_DB.prepare("SELECT contig_accession, contig_name, length_bp, sequence_sha256, provenance_json FROM contigs WHERE release_version = ? AND assembly_accession = ? ORDER BY contig_accession").bind(release.release_version, accession).all(),
     trackRows(env, release.release_version, accession, null),
     allAssets(env, release.release_version, accession, null),
-    allAssets(env, release.release_version, null, null),
     env.BTED_DB.prepare("SELECT COUNT(*) AS total FROM endpoints WHERE release_version = ? AND reference_assembly = ?").bind(release.release_version, accession).first(),
   ]);
+  let dataManifest;
+  try {
+    dataManifest = await fixedDataReleaseManifest(env, request, assets);
+  } catch (error) {
+    return dataReleaseErrorResponse(error);
+  }
   const trackData = [];
   for (const track of tracks) {
     const source = await sourceRow(env, release.release_version, track.source_id);
-    const sourceGff3 = registeredAssets.find((asset) => asset.asset_key === track.asset_key && asset.asset_kind === "gff3")
+    const sourceGff3 = assets.find((asset) => asset.asset_key === track.asset_key && asset.asset_kind === "gff3")
       || (source?.record_root
-      ? registeredAssets.find((asset) => asset.logical_path === source.record_root && asset.asset_kind === "gff3")
+      ? assets.find((asset) => asset.logical_path === source.record_root && asset.asset_kind === "gff3")
       : null);
     let gff3Url = null;
     try {
@@ -822,8 +1231,9 @@ async function assembliesList(env, release, url) {
   if (q) { filters.push("(a.accession LIKE ? OR a.organism_name LIKE ? OR a.strain LIKE ?)"); const p = `%${q}%`; params.push(p, p, p); }
   const where = filters.length ? ` AND ${filters.join(" AND ")}` : "";
   const count = await env.BTED_DB.prepare(`SELECT COUNT(*) AS total FROM assemblies a WHERE a.release_version = ?${where}`).bind(...params).first();
-  const rows = await env.BTED_DB.prepare(`SELECT a.*, (SELECT COUNT(*) FROM sources s WHERE s.release_version = a.release_version AND s.assembly_accession = a.accession) AS source_count, (SELECT COUNT(*) FROM endpoints e WHERE e.release_version = a.release_version AND e.reference_assembly = a.accession) AS endpoint_count, (SELECT COUNT(*) FROM assets x WHERE x.release_version = a.release_version AND x.assembly_accession = a.accession AND x.asset_kind = 'fasta' AND x.is_public = 1) AS public_fasta_count FROM assemblies a WHERE a.release_version = ?${where} ORDER BY a.accession LIMIT ? OFFSET ?`).bind(...params, pageSize, offset).all();
-  const data = (rows.results || []).map((row) => ({ ...row, browser_candidate: Number(row.public_fasta_count) > 0, provenance: { release_version: release.release_version } }));
+  const endpointSummary = await legacyEndpointSummary(new Request(url), env, release);
+  const rows = await env.BTED_DB.prepare(`SELECT a.*, (SELECT COUNT(*) FROM sources s WHERE s.release_version = a.release_version AND s.assembly_accession = a.accession) AS source_count, (SELECT COUNT(*) FROM assets x WHERE x.release_version = a.release_version AND x.assembly_accession = a.accession AND x.asset_kind = 'fasta' AND x.is_public = 1) AS public_fasta_count FROM assemblies a WHERE a.release_version = ?${where} ORDER BY a.accession LIMIT ? OFFSET ?`).bind(...params, pageSize, offset).all();
+  const data = (rows.results || []).map((row) => ({ ...row, endpoint_count: endpointSummary.byAssembly[row.accession] || 0, browser_candidate: Number(row.public_fasta_count) > 0, provenance: { release_version: release.release_version } }));
   return json({ release: releasePayload(release), ...pageResult(data, page, pageSize, Number(count?.total || 0)) });
 }
 
@@ -853,42 +1263,78 @@ async function endpointsList(env, release, url) {
   const filter = endpointFilters(url);
   if (filter.error) return filter.error;
   const { page, pageSize, offset } = paging;
-  const count = await env.BTED_DB.prepare(`SELECT COUNT(*) AS total FROM endpoints e WHERE e.release_version = ?${filter.sql}`).bind(release.release_version, ...filter.params).first();
   const order = url.searchParams.get("sort") || "end_id";
   const orderMap = { end_id: "e.end_id", position: "e.biological_coordinate_1based", source_id: "e.source_id", contig_accession: "e.reference_name" };
   if (!Object.prototype.hasOwnProperty.call(orderMap, order)) return bad("invalid_sort", `unsupported endpoint sort: ${order}`, "sort");
   const direction = url.searchParams.get("order") === "desc" ? "DESC" : "ASC";
+  const count = !filter.sql ? { total: (await legacyEndpointSummary(new Request(url), env, release)).total }
+    : await cachedD1Lookup(env.BTED_DB, `endpoint-filter-count:${release.release_version}:${filter.sql}:${JSON.stringify(filter.params)}`, () =>
+      env.BTED_DB.prepare(`SELECT COUNT(*) AS total FROM endpoints e WHERE e.release_version = ?${filter.sql}`).bind(release.release_version, ...filter.params).first());
   const rows = await env.BTED_DB.prepare(`SELECT e.* FROM endpoints e WHERE e.release_version = ?${filter.sql} ORDER BY ${orderMap[order]} ${direction}, e.end_id ASC LIMIT ? OFFSET ?`).bind(release.release_version, ...filter.params, pageSize, offset).all();
   const data = rows.results || [];
   return json({ release: releasePayload(release), ...pageResult(data, page, pageSize, Number(count?.total || 0)) });
 }
 
-async function catalogue(env, release, url) {
+async function catalogue(env, release, url, request) {
   const [stats, assemblies] = await Promise.all([
-    statsPayload(env, release),
+    statsPayload(env, release, request),
     assembliesList(env, release, url),
   ]);
   const assemblyJson = await assemblies.json();
   return json({ release: releasePayload(release), stats, assemblies: assemblyJson });
 }
 
-async function statsPayload(env, release) {
-  const [sources, endpoints, assemblies, evidence] = await Promise.all([
+async function legacyEndpointSummary(request, env, release) {
+  return cachedD1Lookup(env.BTED_DB, `legacy-endpoint-summary:${release.release_version}:${env.BTED_COLLECTION_REVISION || ""}`, async () => {
+    const snapshot = await endpointCountSnapshot(request, env);
+    let rows;
+    if (!snapshot || snapshot.release_version !== release.release_version) {
+      rows = (await env.BTED_DB.prepare("SELECT reference_assembly, evidence_class, COUNT(*) AS total FROM endpoints WHERE release_version = ? GROUP BY reference_assembly, evidence_class")
+        .bind(release.release_version).all()).results;
+    } else {
+      const sources = (await env.BTED_DB.prepare("SELECT source_id,assembly_accession,record_root,record_count,evidence_class FROM sources WHERE release_version=?")
+        .bind(release.release_version).all()).results;
+      const assets = await allAssets(env, release.release_version, null, null);
+      rows = [];
+      for (const source of sources) {
+        const entry = snapshot.sources[source.source_id];
+        const asset = assets.find(item => item.logical_path === source.record_root);
+        if (matchingEndpointCounts(entry, source, source.assembly_accession, asset) && entry.evidence_class === source.evidence_class) {
+          rows.push({ reference_assembly: source.assembly_accession, evidence_class: entry.evidence_class, total: entry.record_count });
+        } else {
+          const current = await env.BTED_DB.prepare("SELECT reference_assembly, evidence_class, COUNT(*) AS total FROM endpoints WHERE release_version=? AND source_id=? GROUP BY reference_assembly, evidence_class")
+            .bind(release.release_version, source.source_id).all();
+          rows.push(...current.results);
+        }
+      }
+    }
+    const byAssembly = {}, byEvidence = {};
+    let total = 0;
+    for (const row of rows) {
+      total += Number(row.total);
+      byAssembly[row.reference_assembly] = (byAssembly[row.reference_assembly] || 0) + Number(row.total);
+      byEvidence[row.evidence_class] = (byEvidence[row.evidence_class] || 0) + Number(row.total);
+    }
+    return { total, byAssembly, byEvidence };
+  });
+}
+
+async function statsPayload(env, release, request) {
+  const [sources, endpoints, assemblies] = await Promise.all([
     env.BTED_DB.prepare("SELECT release_status, COUNT(*) AS total FROM sources WHERE release_version = ? GROUP BY release_status").bind(release.release_version).all(),
-    env.BTED_DB.prepare("SELECT COUNT(*) AS total FROM endpoints WHERE release_version = ?").bind(release.release_version).first(),
+    legacyEndpointSummary(request, env, release),
     env.BTED_DB.prepare("SELECT COUNT(*) AS total FROM assemblies WHERE release_version = ?").bind(release.release_version).first(),
-    env.BTED_DB.prepare("SELECT evidence_class, COUNT(*) AS total FROM endpoints WHERE release_version = ? GROUP BY evidence_class ORDER BY evidence_class").bind(release.release_version).all(),
   ]);
   const sourceCounts = Object.fromEntries((sources.results || []).map((row) => [row.release_status, Number(row.total)]));
   return {
     sources: { total: Object.values(sourceCounts).reduce((sum, value) => sum + value, 0), published_standardized: sourceCounts.published_standardized || 0, audit_only: sourceCounts.audit_only || 0 },
-    endpoints: { total: Number(endpoints?.total || 0), by_evidence_class: Object.fromEntries((evidence.results || []).map((row) => [row.evidence_class, Number(row.total)])) },
+    endpoints: { total: endpoints.total, by_evidence_class: endpoints.byEvidence },
     assemblies: { total: Number(assemblies?.total || 0) },
   };
 }
 
-async function stats(env, release) {
-  return json({ release: releasePayload(release), ...(await statsPayload(env, release)) });
+async function stats(env, release, request) {
+  return json({ release: releasePayload(release), ...(await statsPayload(env, release, request)) });
 }
 
 async function endpointDetail(env, release, endId) {
@@ -910,14 +1356,14 @@ function experimentalPredictionTrack(request, manifest, assembly, assets, assemb
     return { uri: dataAssetUrl(manifest, root + name, request, asset), locationType: "UriLocation" };
   };
   const id = "bted_experimental_prediction";
-  return { type: "FeatureTrack", trackId: id, name: "Predicted regions", category: ["Predicted regions"], assemblyNames: [assemblyName],
+  return { type: "FeatureTrack", trackId: id, name: "Predicted terminators", category: ["Predicted terminators"], assemblyNames: [assemblyName],
     adapter: { type: "Gff3TabixAdapter", gffGzLocation: uri("prediction.gff3.gz"), index: { location: uri("prediction.gff3.gz.tbi"), indexType: "TBI" } },
     displays: [{ type: "LinearBasicDisplay", displayId: id + "_display", height: 160, showLabels: false,
       renderer: { type: "SvgFeatureRenderer", showLabels: false, height: 14, color1: "jexl:btedStrandColor(feature)", color2: "jexl:btedStrandColor(feature)", labels: { name: "jexl:btedFeatureLabel(feature)" }, mouseover: "jexl:btedPredictionTooltip(feature)" } }],
     metadata: { evidence_class: "model_prediction", btedContigCounts: counts,
       btedAbout: { kind: "prediction", assembly: assembly.accession, evidence: "Model prediction", record_count: Number(assembly.prediction_count), assay: "BATTER-TPE",
         reference: assembly.organism_name, reference_url: `https://www.ncbi.nlm.nih.gov/datasets/genome/${assembly.accession}/` },
-      btedDownloads: ["prediction.bed", "prediction.gff3.gz"].map(name => ({ kind: "prediction", label: name.endsWith(".bed") ? "Prediction BED" : "Prediction GFF3", url: uri(name).uri, filename: `${assembly.accession}.${name}` })) } };
+      btedDownloads: ["prediction.bed", "prediction.gff3.gz"].map(name => ({ kind: "prediction", label: name.endsWith(".bed") ? "Predicted terminators (BED)" : "Predicted terminators (GFF3)", url: uri(name).uri, filename: `${assembly.accession}.${name}`, bytes:assets.find(a=>a.logical_path===root+name)?.byte_size })) } };
 }
 
 async function applyConditionSignals(config, request, env, accession, rows = null) {
@@ -958,14 +1404,15 @@ async function applyConditionSignals(config, request, env, accession, rows = nul
       });
       const trackId = `bted_${row.source_id.toLowerCase()}_${id.toLowerCase()}_mean3_signal`;
       const about = { ...endpoint.metadata.btedAbout, kind: "signal", record_count: "", evidence: "",
-        assay: condition.assay, conditions: condition.conditions, strand: "+ / −", coverage: "22 reference sequences",
+        assay: endpoint.metadata.btedAbout.assay || condition.assay, conditions: condition.conditions, strand: "+ / −", coverage: "22 reference sequences",
+        replicates: `${condition.biological_replicates} biological replicates; arithmetic mean`,
         reference_name: Object.keys(reference.aliases).join(", "),
         raw_data_accessions: condition.samples.map(s => s.accession).join(", "),
         raw_data_url: `https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=${condition.series_accession}`,
         explanation: "Mean of 3 biological replicates; + strand above zero, − strand below." };
       delete about.gff3_url;
       groups.push({ type: "MultiQuantitativeTrack", trackId,
-        name: `PMID ${row.pmid} · 3′ RNA-seq · ${condition.label}`,
+        name: `${endpointTitle(row.pmid, about.assay)} · ${condition.label}`,
         category: ["Experimental signal", `PMID ${row.pmid}`], assemblyNames: endpoint.assemblyNames,
         adapter: { type: "MultiWiggleAdapter", subadapters: signals.map(s => ({ type: "BigWigAdapter", source: s.strand,
           name: s.strand === "plus" ? "+ strand" : "− strand", color: s.strand === "plus" ? PLUS_STRAND_COLOR : MINUS_STRAND_COLOR,
@@ -1011,7 +1458,9 @@ async function experimentalBrowserConfig(request, env, accession) {
   if (!response.ok) return response;
   try {
     const config = await applyD1Descriptions(await response.json(), env, accession);
-    return json(await applyConditionSignals(config, request, env, accession), 200, { "cache-control": "no-cache", "x-bted-metadata-source": "d1" });
+    const files = await allAssets(env, CURRENT_RELEASE_VERSION, accession, null);
+    const ready = applyPublicationEndpointMerges(await applyConditionSignals(config, request, env, accession), request, files);
+    return json(applyPrimaryEndpointClassification(await addProjectionTracks(ready,request,env,accession), primaryCdsAdapter(request, files, accession)), 200, { "cache-control": "no-cache", "x-bted-metadata-source": "d1" });
   } catch (error) { return dataReleaseErrorResponse(error); }
 }
 
@@ -1029,18 +1478,26 @@ async function applyD1Descriptions(config, env, accession) {
     const source = sources.results.find(row => row.source_id === id);
     if (!source) continue;
     const metadata = JSON.parse(source.metadata_json || "{}");
+    if (about.kind === "endpoint" && metadata.publication_endpoints) track.metadata.btedPublicationMerge = metadata.publication_endpoints;
     const paper = papers.results.find(row => row.pmid === source.publication_pmid);
     const citation = JSON.parse(paper?.citation_json || "{}");
     const ids = track.metadata.source_ids || [source.source_id];
     const rawLinks = [...new Set(accessions.results.filter(row => ids.includes(row.source_id)).map(row => row.external_url).filter(Boolean))];
-    const rawIds = [...new Set(sources.results.filter(row => ids.includes(row.source_id)).flatMap(row => (JSON.parse(row.metadata_json || "{}").raw_data_accessions || "").split(/[;,\s]+/)).filter(Boolean))];
+    const rawIds = [...new Set([
+      ...sources.results.filter(row => ids.includes(row.source_id)).flatMap(row => {
+        const m = JSON.parse(row.metadata_json || "{}");
+        const values = m.raw_data_accessions || m.raw_accessions || m.original_experiment_accessions || [];
+        return (Array.isArray(values) ? values : [values]).flatMap(value => String(value).split(/[;,\s]+/));
+      }),
+      ...accessions.results.filter(row => ids.includes(row.source_id)).map(row => row.accession),
+    ].filter(Boolean))];
     Object.assign(about, { title: paper?.paper_title || metadata.title || "", authors: citation.authors || "",
       journal: paper?.journal || "", year: paper?.published_year || "", pmid: source.publication_pmid,
       pubmed_url: `https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(source.publication_pmid)}/`,
       doi_url: paper?.doi ? `https://doi.org/${paper.doi}` : "",
-      assay: source.assay_family, raw_data_accessions: rawIds.join(", "), raw_data_url: rawLinks[0] || "",
-      limitations: metadata.interpretation_note || "" });
-    Object.assign(track.metadata, { publication_title: about.title, assay: source.assay_family,
+      assay: displaySequencingMethod(source.assay_family), raw_data_accessions: rawIds.join(", "), raw_data_url: rawLinks[0] || "",
+      limitations: metadata.interpretation_note || metadata.termination_interpretation_note || source.known_limitations || "" });
+    Object.assign(track.metadata, { publication_title: about.title, assay: about.assay,
       PubMed: about.pubmed_url, DOI: about.doi_url, raw_data_accessions: about.raw_data_accessions, raw_data_links: rawLinks.join(" ; ") });
     if (about.kind === "signal" && about.sample_id) {
       const sample = rows.map(row => JSON.parse(row.metadata_json || "{}").signal_sample).find(sample => sample?.sample_id === about.sample_id);
@@ -1049,21 +1506,77 @@ async function applyD1Descriptions(config, env, accession) {
     }
     if (about.kind === "endpoint") {
       about.record_count = sources.results.filter(row => ids.includes(row.source_id)).reduce((sum, row) => sum + Number(row.record_count), 0);
+      track.name = endpointTitle(about.pmid, about.assay);
     }
   }
   return config;
+}
+
+const endpointCountSnapshots = new WeakMap();
+
+async function endpointCountSnapshot(request, env) {
+  if (!env.ASSETS?.fetch) return null;
+  let pending = endpointCountSnapshots.get(env.ASSETS);
+  if (!pending) {
+    pending = (async () => {
+      const response = await env.ASSETS.fetch(new Request(new URL("/assets/experimental-endpoint-counts.json", request.url)));
+      // Older deployments and newly registered inputs retain the indexed D1 path.
+      if (response.status === 404) return null;
+      if (!response.ok) throw dataReleaseError("data_release_manifest_invalid");
+      let data;
+      try { data = await response.json(); }
+      catch { throw dataReleaseError("data_release_manifest_invalid"); }
+      if (!data || data.schema_version !== 1 || data.release_version !== CURRENT_RELEASE_VERSION
+          || !data.sources || typeof data.sources !== "object" || Array.isArray(data.sources)) {
+        throw dataReleaseError("data_release_manifest_invalid");
+      }
+      return data;
+    })();
+    endpointCountSnapshots.set(env.ASSETS, pending);
+    pending.catch(() => endpointCountSnapshots.delete(env.ASSETS));
+  }
+  return pending;
+}
+
+function matchingEndpointCounts(entry, source, accession, asset) {
+  const counts = entry?.contig_counts;
+  return Boolean(entry && entry.assembly === accession && entry.logical_path === source.record_root
+    && asset && Number(asset.is_public) === 1 && entry.sha256 === asset.sha256 && entry.byte_size === Number(asset.byte_size)
+    && entry.record_count === Number(source.record_count) && counts && typeof counts === "object" && !Array.isArray(counts)
+    && Object.entries(counts).every(([ref, count]) => ref && Number.isSafeInteger(count) && count >= 0)
+    && Object.values(counts).reduce((sum, count) => sum + count, 0) === entry.record_count);
+}
+
+async function experimentalEndpointCounts(request, env, releaseVersion, accession, publicTracks, assemblyAssets) {
+  if (!publicTracks.length) return { results: [] };
+  const snapshot = await endpointCountSnapshot(request, env);
+  if (snapshot?.release_version === releaseVersion) {
+    const sources = new Map(publicTracks.map(({ source }) => [source.source_id, source]));
+    const results = [];
+    let covered = true;
+    for (const [sourceId, source] of sources) {
+      const entry = snapshot.sources[sourceId];
+      const asset = assemblyAssets.find(item => item.logical_path === source.record_root && Number(item.is_public) === 1);
+      const counts = entry?.contig_counts;
+      if (!matchingEndpointCounts(entry, source, accession, asset)) {
+        covered = false;
+        break;
+      }
+      for (const [reference_name, record_count] of Object.entries(counts)) {
+        results.push({ source_id: sourceId, reference_name, record_count });
+      }
+    }
+    if (covered) return { results };
+  }
+  return cachedD1Lookup(env.BTED_DB, `endpoint-counts:${releaseVersion}:${env.BTED_COLLECTION_REVISION || ""}:${accession}`, () =>
+    env.BTED_DB.prepare("SELECT source_id, reference_name, COUNT(*) AS record_count FROM endpoints WHERE release_version = ? AND reference_assembly = ? GROUP BY reference_name, source_id")
+      .bind(releaseVersion, accession).all());
 }
 
 async function jbrowseConfig(request, env, release, accession, sourceId) {
   if (env.BTED_EXPERIMENTAL_V05 === "on") {
     const genome=await loadGenome(env,accession);
     if (genome) return experimentalV05Config(request,env,genome);
-  }
-  let dataManifest;
-  try {
-    dataManifest = await fixedDataReleaseManifest(env, request);
-  } catch (error) {
-    return dataReleaseErrorResponse(error);
   }
   const assembly = await env.BTED_DB.prepare("SELECT * FROM assemblies WHERE release_version = ? AND accession = ?").bind(release.release_version, accession).first();
   if (!assembly) return json({ error: "assembly_not_found", accession }, 404);
@@ -1086,6 +1599,12 @@ async function jbrowseConfig(request, env, release, accession, sourceId) {
     publicTracks.push({ track, source, sourceAssets, endpointGff3 });
   }
   if (!publicTracks.length && !Number(assembly.prediction_count)) return json({ error: "jbrowse_unavailable", reason: "no public published endpoint track" }, 404);
+  let dataManifest;
+  try {
+    dataManifest = await fixedDataReleaseManifest(env, request, [...assemblyAssets, ...publicTracks.flatMap(item => item.sourceAssets)]);
+  } catch (error) {
+    return dataReleaseErrorResponse(error);
+  }
   const assemblyName = `BTED_${accession.replaceAll(".", "_")}`;
   const gff = assemblyAssets.find((asset) => asset.asset_kind === "gff3"
     && asset.logical_path.startsWith(`assemblies/${accession}/reference/`)
@@ -1096,7 +1615,12 @@ async function jbrowseConfig(request, env, release, accession, sourceId) {
     && Number(asset.is_public) === 1);
   const contig = await env.BTED_DB.prepare("SELECT contig_accession, length_bp FROM contigs WHERE release_version = ? AND assembly_accession = ? ORDER BY length_bp DESC, contig_accession ASC LIMIT 1").bind(release.release_version, accession).first();
   if (!contig) return json({ error: "jbrowse_unavailable", reason: "reference sequences are not registered for this assembly" }, 404);
-  const endpointCounts = await env.BTED_DB.prepare("SELECT source_id, reference_name, COUNT(*) AS record_count FROM endpoints WHERE release_version = ? AND reference_assembly = ? GROUP BY source_id, reference_name").bind(release.release_version, accession).all();
+  let endpointCounts;
+  try { endpointCounts = await experimentalEndpointCounts(request, env, release.release_version, accession, publicTracks, assemblyAssets); }
+  catch (error) {
+    if (error?.code === "data_release_manifest_invalid") return dataReleaseErrorResponse(error);
+    throw error;
+  }
   const contigName = contig.contig_accession;
   const length = Number(contig.length_bp);
   const firstEndpoint = await env.BTED_DB.prepare("SELECT biological_coordinate_1based FROM endpoints WHERE release_version = ? AND reference_assembly = ? AND reference_name = ? ORDER BY biological_coordinate_1based, end_id LIMIT 1").bind(release.release_version, accession, contigName).first();
@@ -1129,7 +1653,7 @@ async function jbrowseConfig(request, env, release, accession, sourceId) {
       DOI: track.doi ? `https://doi.org/${track.doi}` : null,
       raw_data_accessions: rawAccessions.map((item) => item.accession).join(", "),
       raw_data_links: rawAccessions.map((item) => item.external_url).filter(Boolean).join(" ; "),
-      BTED_record: new URL(`/genomes/${encodeURIComponent(accession)}.html?source_id=${encodeURIComponent(source.source_id)}`, request.url).href,
+      BTED_record: new URL(`/experimental/${encodeURIComponent(accession)}?source_id=${encodeURIComponent(source.source_id)}`, request.url).href,
       GFF3_download: endpointGff3Url,
       release_version: release.release_version,
       btedAbout: {
@@ -1138,10 +1662,10 @@ async function jbrowseConfig(request, env, release, accession, sourceId) {
         journal: citation.journal || track.journal || "", year: citation.published_year || track.publication_year || "",
         pmid: track.pmid || "", pubmed_url: citation.pubmed_url || (track.pmid ? `https://pubmed.ncbi.nlm.nih.gov/${track.pmid}/` : ""),
         doi_url: track.doi ? `https://doi.org/${track.doi}` : "",
-        assay: track.assay || source.assay_family || "", record_count: source.record_count,
+        assay: displaySequencingMethod(track.assay || source.assay_family || ""), record_count: source.record_count,
         evidence: source.evidence_class === "author_called_endpoint"
-          ? "Author-reported 3′ end"
-          : "Literature-curated 3′ end",
+          ? "Author-reported transcript 3′ end"
+          : "Literature-curated transcript 3′ end",
         limitations,
         raw_data_accessions: rawAccessions.map((item) => item.accession).join(", "),
         raw_data_url: rawAccessions.map((item) => item.external_url).find(Boolean) || "",
@@ -1171,7 +1695,7 @@ async function jbrowseConfig(request, env, release, accession, sourceId) {
       signalTracks.set(source.source_id, {
         type: "MultiQuantitativeTrack",
         trackId: signalId,
-        name: sample ? `PMID ${track.pmid} · ${sample.assay} · ${sample.conditions.split(';')[0].trim()} · ${sample.sample_id}` : `PMID ${track.pmid} · experimental signal`,
+        name: sample ? `PMID ${track.pmid} · ${sample.assay} · ${sample.conditions.split(';')[0].trim()}` : `PMID ${track.pmid} · experimental signal`,
         adapter: { type: "MultiWiggleAdapter", subadapters: [
           { type: "BigWigAdapter", source: "plus", name: "+ strand", color: PLUS_STRAND_COLOR, bigWigLocation: { uri: plusUrl, locationType: "UriLocation" } },
           { type: "BigWigAdapter", source: "minus", name: "− strand", color: MINUS_STRAND_COLOR, bigWigLocation: { uri: minusUrl, locationType: "UriLocation" } },
@@ -1212,12 +1736,6 @@ async function jbrowseConfig(request, env, release, accession, sourceId) {
       if (sourceIds.includes(row.source_id)) contigCounts[row.reference_name] = (contigCounts[row.reference_name] || 0) + Number(row.record_count);
     }
     const totalRecords = studyTracks.reduce((sum, { source: item }) => sum + Number(item.record_count || 0), 0);
-    const trackLabels = [...new Set(studyTracks.flatMap(({ source: item }) => {
-      try {
-        const metadata = JSON.parse(item.metadata_json || "{}");
-        return [metadata.genotype, metadata.replicate_label].filter(Boolean);
-      } catch { return []; }
-    }))];
     const metadata = {
       btedContigCounts: Object.values(contigCounts).reduce((sum, count) => sum + count, 0) === totalRecords ? contigCounts : null,
       source_ids: sourceIds,
@@ -1232,14 +1750,14 @@ async function jbrowseConfig(request, env, release, accession, sourceId) {
       release_version: release.release_version,
       logical_path: logicalPath,
       btedAbout: { ...first.about, record_count: studyTracks.reduce((sum, { source: item }) => sum + Number(item.record_count || 0), 0), gff3_url: dataAssetUrl(dataManifest, first.source.record_root, request) },
-      btedDownloads: [{ kind: "endpoint", label: "3′ end GFF3", url: first.endpointGff3Url, filename: `${sourceIds[0]}.endpoints.gff3`, source_id: sourceIds[0] }],
+      btedDownloads: [{ kind: "endpoint", label: "Transcript 3′ ends (GFF3)", url: first.endpointGff3Url, filename: `${sourceIds[0]}.endpoints.gff3`, source_id: sourceIds[0] }],
     };
     tracksConfig.push({
       type: "FeatureTrack",
       trackId: endpointTrackId,
-      name: `PMID ${pmids.join(", ")}${trackLabels.length ? ` · ${trackLabels.join(" · ")}` : ""} · 3′ ends`,
+      name: endpointTitle(pmids.join(", "), first.about.assay),
       adapter: { type: "Gff3Adapter", gffLocation: { uri: first.endpointGff3Url, locationType: "UriLocation" } },
-      category: ["Experimental 3′ ends", ...pmids.map(pmid => `PMID ${pmid}`)],
+      category: ["Experimental transcript 3′ ends", ...pmids.map(pmid => `PMID ${pmid}`)],
       assemblyNames: [assemblyName],
       metadata,
       displays: [btedExperimentalDisplay(`${endpointTrackId}_display`,"endpoint")],
@@ -1264,6 +1782,7 @@ async function jbrowseConfig(request, env, release, accession, sourceId) {
         btedDownloads: [{ kind: "reference", label: "Reference annotation GFF3", url: assetUrl(request, gff.asset_key), filename: `${accession}.genes.gff3.gz` }],
         btedAbout: {
           kind: "reference", assembly: accession,
+          annotation_source: "NCBI", annotation_type: "Gene annotation",
           reference: `${assembly.display_name || assembly.organism_name} · ${accession}`,
           reference_name: contigName,
           reference_url: `https://www.ncbi.nlm.nih.gov/datasets/genome/${encodeURIComponent(accession)}/`,
@@ -1285,6 +1804,7 @@ async function jbrowseConfig(request, env, release, accession, sourceId) {
         btedDownloads: [{ kind: "reference", label: "Reference annotation GFF3", url: assetUrl(request, browserGff.asset_key), filename: `${accession}.genes.gff3` }],
         btedAbout: {
           kind: "reference", assembly: accession,
+          annotation_source: "NCBI", annotation_type: "Gene annotation",
           reference: `${assembly.display_name || assembly.organism_name} · ${accession}`,
           reference_name: contigName,
           reference_url: `https://www.ncbi.nlm.nih.gov/datasets/genome/${encodeURIComponent(accession)}/`,
@@ -1317,12 +1837,16 @@ async function jbrowseConfig(request, env, release, accession, sourceId) {
   const config = {
     plugins: [{ name: "BTEDTrackPlugin", esmUrl: new URL(BTED_PLUGIN_PATH, request.url).href }],
     configuration: btedExperimentalTheme(),
-    assemblies: [{ name: assemblyName, displayName: `${assembly.display_name || assembly.organism_name} (${accession})`, sequence: { type: "ReferenceSequenceTrack", name: "Reference sequence", trackId: `${assemblyName}_refseq`, adapter: { type: "IndexedFastaAdapter", fastaLocation: { uri: dataAssetUrl(dataManifest, fasta.logical_path, request, fasta), locationType: "UriLocation" }, faiLocation: { uri: dataAssetUrl(dataManifest, fai.logical_path, request, fai), locationType: "UriLocation" } } } }],
+    assemblies: [{ name: assemblyName, displayName: `${assembly.display_name || assembly.organism_name} (${accession})`, sequence: { type: "ReferenceSequenceTrack", name: "Reference sequence", trackId: `${assemblyName}_refseq`, metadata: referenceTrackMetadata(accession, "NCBI", {}, `https://www.ncbi.nlm.nih.gov/datasets/genome/${accession}/`), adapter: { type: "IndexedFastaAdapter", fastaLocation: { uri: dataAssetUrl(dataManifest, fasta.logical_path, request, fasta), locationType: "UriLocation" }, faiLocation: { uri: dataAssetUrl(dataManifest, fai.logical_path, request, fai), locationType: "UriLocation" } } } }],
     tracks: configTracks,
     defaultSession: { name: `BTED · ${accession}`, views: [{ id: "bted_linear_genome_view", type: "LinearGenomeView", name: assembly.organism_name || accession, offsetPx: initialStart / initialBpPerPx, bpPerPx: initialBpPerPx, displayedRegions: [{ refName: contigName, start: 0, end: length, reversed: false, assemblyName }], tracks: sessionTracks }] },
     metadata: { release_version: release.release_version, assembly_accession: accession, source_ids: publicTracks.map(({ source }) => source.source_id), browser_asset_origin: release.asset_origin_status },
   };
-  try { return json(await applyConditionSignals(await applyD1Descriptions(config, env, accession), request, env, accession, publicTracks.map(p => p.track)), 200, { "x-bted-metadata-source": "d1" }); }
+  try {
+    const ready = await applyConditionSignals(await applyD1Descriptions(config, env, accession), request, env, accession, publicTracks.map(p => p.track));
+    const merged = applyPublicationEndpointMerges(ready, request, assemblyAssets);
+    return json(applyPrimaryEndpointClassification(sourceId ? await curateTracks(merged, env, accession) : await addProjectionTracks(merged,request,env,accession), primaryCdsAdapter(request, assemblyAssets, accession)), 200, { "x-bted-metadata-source": "d1" });
+  }
   catch (error) { return dataReleaseErrorResponse(error); }
 }
 
@@ -1342,7 +1866,7 @@ async function proxyAsset(request, env, release, assetKey) {
   let dataManifest;
   let assetRef;
   try {
-    dataManifest = await fixedDataReleaseManifest(env, request);
+    dataManifest = await fixedDataReleaseManifest(env, request, [asset]);
     assetRef = allowedAsset(dataManifest, asset.logical_path, asset);
   } catch (error) {
     return dataReleaseErrorResponse(error);
@@ -1439,7 +1963,7 @@ async function staticAsset(request, env) {
   const url = new URL(request.url);
   // JBrowse's large application chunks already carry content hashes.
   const immutable = /^\/jbrowse\/static\/(?:js|css)\/[^/]+\.[0-9a-f]{8}(?:\.chunk)?\.(?:js|css)$/.test(url.pathname)
-    || /^\/jbrowse\/static\/js\/(?:main|1578|8948)\.bted-sequence-v1(?:\.chunk)?\.js$/.test(url.pathname)
+    || /^\/jbrowse\/static\/js\/(?:main|1578|7496|8948)\.bted-sequence-v3(?:\.chunk)?\.js$/.test(url.pathname)
     || url.pathname === "/jbrowse/plugins/bted-track-plugin.js" && url.searchParams.get("v") === new URL(BTED_PLUGIN_PATH, request.url).searchParams.get("v");
   if (!response.ok || !immutable) return response;
   const headers = new Headers(response.headers);
@@ -1488,43 +2012,103 @@ async function runtimeRelease(env) {
 }
 const batterCatalogues = new WeakMap();
 const DIRECTORY_RANKS = ["phylum", "class", "order", "family", "genus", "species"];
-const DIRECTORY_SORT = { accession: "accession_key", organism: "organism_key", size: "size", endpoints: "endpoints", predictions: "predictions" };
+const DIRECTORY_SORT = { accession: "accession_key", organism: "organism_key", size: "size", endpoints: "endpoints", predictions: "predictions", annotation: "annotation" };
 const DIRECTORY_DATASETS = { experimental: "endpoints", prediction: "predictions", augmentation: "training" };
 // Only methods supporting published endpoint records, not companion assays or predictions.
-const TERMSEQ_MODIFIED_ASSAY = "3′ RNA-seq (modified from Term-seq)";
 const DIRECTORY_ASSAY_SOURCES = `s.release_version='${CURRENT_RELEASE_VERSION}' AND s.release_status='published_standardized' AND s.record_count>0 AND trim(s.assay_family)!=''`;
 
-function experimentalAssays(v05) {
-  // Canonicalize only the directory label and filter; publication metadata retain the original assay.
-  const originals = `SELECT s.assembly_accession,trim(s.assay_family) AS assay FROM sources s WHERE ${DIRECTORY_ASSAY_SOURCES}`
-    + (v05 ? " UNION SELECT assembly_accession,trim(assay) AS assay FROM bted_experimental_v05_sources WHERE trim(assay)!=''" : "");
-  return `SELECT src.assembly_accession,CASE WHEN src.assay=('3'||char(8242)||' RNA-seq (modified from Term-seq)') THEN 'Term-seq' ELSE src.assay END AS assay FROM (${originals}) src`;
+// The same accepted groups as projectionPageMetadata, never the original input totals.
+const PROJECTED_GROUPS = `SELECT p.target_accession, p.source_accession,
+    json_extract(g.value,'$.pmid') AS pmid, trim(json_extract(g.value,'$.assay')) AS assay,
+    json_extract(g.value,'$.record_count') AS records
+  FROM bted_reference_projections p, json_each(p.descriptor_json,'$.groups') g
+  WHERE p.active=1 AND json_extract(g.value,'$.record_count')>0`;
+
+function endpointTitle(pmid, assay) {
+  return [`PMID ${pmid}`, displaySequencingMethod(assay)].filter(Boolean).join(" · ");
 }
 
-function directoryConditions(version, criteria, v05 = false) {
+function displaySequencingMethod(value) {
+  const normalized = String(value || "").trim().replaceAll("′", "'");
+  if (normalized === "3' RNA-seq (modified from Term-seq)") return "Term-seq";
+  if (normalized === "Rend-seq / 3'-end-seq") return "Rend-seq";
+  if (["RNA-oligo 3'-end-seq", "RNA oligo 3'-end-seq", "3' end-mapping"].includes(normalized)) return "3′ end-mapping";
+  return value;
+}
+
+function experimentalAssays(v05, projected = false) {
+  // Normalize directory labels only; source metadata and stable IDs retain their original evidence.
+  const originals = `SELECT s.assembly_accession,trim(s.assay_family) AS assay FROM sources s WHERE ${DIRECTORY_ASSAY_SOURCES}`
+    + (v05 ? " UNION SELECT assembly_accession,trim(assay) AS assay FROM bted_experimental_v05_sources WHERE trim(assay)!=''" : "")
+    + (projected ? ` UNION SELECT target_accession,assay FROM (${PROJECTED_GROUPS}) WHERE assay!=''` : "");
+  return `SELECT src.assembly_accession,CASE WHEN replace(trim(src.assay),char(8242),char(39)) IN ('RNA-oligo 3''-end-seq','RNA oligo 3''-end-seq','3'' end-mapping') THEN '3'||char(8242)||' end-mapping' WHEN src.assay=('3'||char(8242)||' RNA-seq (modified from Term-seq)') THEN 'Term-seq' ELSE src.assay END AS assay FROM (${originals}) src`;
+}
+
+function directoryConditions(version, criteria, v05 = false, collection = "", projected = false, studyCounts = {}) {
   const where = ["version = ?"], binds = [version];
+  const indexedTaxonomy = criteria.phylum ? " INDEXED BY directory_taxonomy" : "";
+  let from = `hf_directory_genomes${indexedTaxonomy}`;
+  // Aggregate before joining so multiple studies on a target still occupy one row.
+  const reductions = {};
+  if (projected) for (const [key, entry] of Object.entries(studyCounts)) {
+    const id = key.split(":")[0];
+    reductions[id] ??= {native:0, projected:0};
+    reductions[id][entry.projected ? "projected" : "native"] += entry.raw - entry.unique;
+  }
+  if (projected) binds.unshift(JSON.stringify(reductions));
+  if (projected) from = `(SELECT d.*, d.endpoints - coalesce(json_extract(r.value,'$.native'),0) AS visible_native,
+      d.endpoints + coalesce(p.mapped,0) - coalesce(json_extract(r.value,'$.native'),0)
+        - coalesce(json_extract(r.value,'$.projected'),0) AS visible_endpoints,
+      trim(d.search_text || ' ' || coalesce(p.terms,'') || ' ' || coalesce(n.pmids,'')) AS visible_search
+    FROM hf_directory_genomes AS d${indexedTaxonomy} LEFT JOIN json_each(?) r ON r.key=d.genome_id LEFT JOIN (
+      SELECT target_accession, sum(records) AS mapped,
+        lower(group_concat(source_accession || ' ' || pmid || ' ' || assay,' ')) AS terms
+      FROM (${PROJECTED_GROUPS}) GROUP BY target_accession
+    ) p ON p.target_accession=d.genome_id
+    LEFT JOIN (
+      SELECT assembly_accession, group_concat(pmid,' ') AS pmids FROM (
+        SELECT s.assembly_accession, s.publication_pmid AS pmid FROM sources s WHERE ${DIRECTORY_ASSAY_SOURCES}
+        ${v05 ? "UNION ALL SELECT assembly_accession, pmid FROM bted_experimental_v05_sources WHERE record_count>0" : ""}
+      ) GROUP BY assembly_accession
+    ) n ON n.assembly_accession=d.genome_id) AS hf_directory_genomes`;
   for (const field of ["source", "genome_type", "annotation", ...DIRECTORY_RANKS]) if (criteria[field]) {
     where.push(`"${field}" = ?`); binds.push(criteria[field]);
   }
-  if (criteria.dataset) where.push(`${DIRECTORY_DATASETS[criteria.dataset]} > 0`);
+  const datasets = projected ? {...DIRECTORY_DATASETS, experimental:"visible_endpoints"} : DIRECTORY_DATASETS;
+  if (criteria.dataset) where.push(`${datasets[criteria.dataset]} > 0`);
   if (criteria.assay) {
-    where.push(`genome_id IN (SELECT a.assembly_accession FROM (${experimentalAssays(v05)}) a WHERE a.assay=?)`);
+    where.push(`genome_id IN (SELECT a.assembly_accession FROM (${experimentalAssays(v05, projected)}) a WHERE a.assay=?)`);
     binds.push(criteria.assay);
   }
+  if (criteria.reference_status) {
+    where.push(`genome_id ${criteria.reference_status === "original" ? "IN" : "NOT IN"} (SELECT source_accession FROM bted_reference_projections WHERE active=1)`);
+  }
   if (criteria.q) {
-    const tokens = criteria.q.split(/[^\p{L}\p{N}_.-]+/u).filter(Boolean), trigrams = new Set();
+    const tokens = criteria.q.split(/[^\p{L}\p{N}_.-]+/u).filter(Boolean);
+    // The experimental collection is small. Scanning those rows
+    // directly is cheaper than traversing shared FTS matches from every release.
+    if (collection === "experimental") {
+      for (const token of tokens) { where.push(`instr(hf_directory_genomes.${projected ? "visible_search" : "search_text"}, ?) > 0`); binds.push(token); }
+      return { condition: where.join(" AND "), binds, from, datasets };
+    }
+    const trigrams = new Set();
     for (const token of tokens) {
       const chars = [...token];
       for (let index = 0; index < chars.length - 2; index++) trigrams.add(chars.slice(index, index + 3).join(""));
     }
-    where.push("id IN (SELECT rowid FROM hf_directory_search WHERE hf_directory_search MATCH ?)");
+    // Start from the version/taxonomy index, then probe the FTS row by rowid.
+    // This prevents a broad trigram from scanning matches across old releases.
+    from = `hf_directory_genomes${indexedTaxonomy} CROSS JOIN hf_directory_search ON hf_directory_search.rowid=hf_directory_genomes.id`;
+    where.push("hf_directory_search MATCH ?");
     binds.push([...trigrams].map(token => `"${token.replaceAll('"', '""')}"`).join(" AND "));
-    for (const token of tokens) { where.push("instr(search_text, ?) > 0"); binds.push(token); }
+    for (const token of tokens) { where.push("instr(hf_directory_genomes.search_text, ?) > 0"); binds.push(token); }
   }
-  return { condition: where.join(" AND "), binds };
+  return { condition: where.join(" AND "), binds, from, datasets };
 }
 
-async function directoryFacets(request, env, ctx, version, storageVersion, summary, criteria, experimental = false) {
+async function directoryFacets(request, env, ctx, version, storageVersion, summary, criteria, collection = "") {
+  const experimental = collection === "experimental";
+  const projected = experimental && env.BTED_REFERENCE_PROJECTIONS === "on";
   const facets = {}, groups = new Map();
   let total = null;
   for (const field of ["source", "genome_type", "annotation", "dataset", ...DIRECTORY_RANKS]) {
@@ -1533,8 +2117,8 @@ async function directoryFacets(request, env, ctx, version, storageVersion, summa
     // A menu offers alternatives to itself; a parent classification also ignores its descendants.
     const scope = Object.fromEntries(Object.entries(criteria).filter(([key]) => key !== field &&
       !(index >= 0 && DIRECTORY_RANKS.slice(index + 1).includes(key))));
-    if (!Object.keys(scope).length) {
-      facets[field] = field === "source" ? summary.sources : field === "phylum" ? summary.phyla.slice().sort((a, b) => summary.counts.phylum[b] - summary.counts.phylum[a])
+    if (!Object.keys(scope).length && !(projected && field === "dataset")) {
+      facets[field] = field === "source" ? summary.sources : field === "phylum" ? Object.keys(summary.counts.phylum || {}).filter(key => summary.counts.phylum[key] > 0).sort((a, b) => summary.counts.phylum[b] - summary.counts.phylum[a])
         : Object.entries(summary.counts[field] || {}).filter(([, count]) => count > 0).map(([value]) => value).sort();
       continue;
     }
@@ -1544,14 +2128,14 @@ async function directoryFacets(request, env, ctx, version, storageVersion, summa
   }
   await Promise.all([...groups.values()].map(async ({ scope, fields }) => {
     const values = await directoryCachedValue(request, env, ctx, version, "facets-v3", { ...scope, fields: fields.join(",") }, async () => {
-      const { condition, binds } = directoryConditions(storageVersion, scope, env.BTED_EXPERIMENTAL_V05 === "on");
+      const { condition, binds, from, datasets } = directoryConditions(storageVersion, scope, env.BTED_EXPERIMENTAL_V05 === "on", collection, projected, env.BTED_STUDY_COUNTS);
       const expressions = fields.flatMap(field => field === "dataset"
-        ? Object.entries(DIRECTORY_DATASETS).map(([key, column]) => `MAX(${column} > 0) AS "${key}"`)
+        ? Object.entries(datasets).map(([key, column]) => `MAX(${column} > 0) AS "${key}"`)
         : field === "phylum" ? ["phylum"]
         : [`json_group_array(DISTINCT "${field}") FILTER (WHERE "${field}" != '') AS "${field}"`]);
       // Prefer the selective WHERE index over scanning a taxonomy index merely
       // to avoid sorting this small grouped result.
-      const rows = await env.BTED_DB.prepare(`SELECT COUNT(*) AS total,${expressions.join(",")} FROM hf_directory_genomes WHERE ${condition}${fields.includes("phylum") ? " GROUP BY +phylum" : ""}`).bind(...binds).all();
+      const rows = await env.BTED_DB.prepare(`SELECT COUNT(*) AS total,${expressions.join(",")} FROM ${from} WHERE ${condition}${fields.includes("phylum") ? " GROUP BY +phylum" : ""}`).bind(...binds).all();
       return rows.results;
     }, experimental ? 60 : 604800);
     if (JSON.stringify(scope) === JSON.stringify(criteria)) total = values.reduce((n,row) => n + row.total,0);
@@ -1562,10 +2146,10 @@ async function directoryFacets(request, env, ctx, version, storageVersion, summa
   }));
   if (experimental) {
     const scope = Object.fromEntries(Object.entries(criteria).filter(([key]) => key !== "assay"));
-    facets.assay = await directoryCachedValue(request, env, ctx, version, "assays-v1", scope, async () => {
-      const { condition, binds } = directoryConditions(storageVersion, scope, env.BTED_EXPERIMENTAL_V05 === "on");
-      const { results } = await env.BTED_DB.prepare(`SELECT DISTINCT a.assay FROM (${experimentalAssays(env.BTED_EXPERIMENTAL_V05 === "on")}) a
-        WHERE EXISTS (SELECT 1 FROM hf_directory_genomes WHERE ${condition} AND genome_id=a.assembly_accession)
+    facets.assay = await directoryCachedValue(request, env, ctx, version, "assays-v2", scope, async () => {
+      const { condition, binds, from } = directoryConditions(storageVersion, scope, env.BTED_EXPERIMENTAL_V05 === "on", collection, projected, env.BTED_STUDY_COUNTS);
+      const { results } = await env.BTED_DB.prepare(`SELECT DISTINCT a.assay FROM (${experimentalAssays(env.BTED_EXPERIMENTAL_V05 === "on", projected)}) a
+        WHERE EXISTS (SELECT 1 FROM ${from} WHERE ${condition} AND genome_id=a.assembly_accession)
         ORDER BY assay`).bind(...binds).all();
       return results.map(row => row.assay);
     }, 60);
@@ -1576,24 +2160,31 @@ async function directoryFacets(request, env, ctx, version, storageVersion, summa
 function directoryQuery(url) {
   const params = url.searchParams;
   const page = Number(params.get("page") || 1);
-  const sort = params.get("sort") || "endpoints", direction = params.get("direction") || "desc";
-  if (!/^[0-9a-f]{24}$/.test(params.get("v") || "") || !Number.isInteger(page) || page < 1 || page > 2000
+  const pageSize = Number(params.get("page_size") || 25);
+  const facets = params.get("facets") ?? "1";
+  const sort = params.get("sort") || "accession";
+  const direction = params.get("direction") || (["accession", "annotation"].includes(sort) ? "asc" : "desc");
+  if (!/^[0-9a-f]{24}$/.test(params.get("v") || "") || !Number.isSafeInteger(page) || page < 1
       || !Object.hasOwn(DIRECTORY_SORT, sort) || !["asc", "desc"].includes(direction)
+      || sort === "annotation" && !url.pathname.endsWith("/gem/directory")
       || sort === "predictions" && direction !== "desc"
-      || params.has("page_size") && params.get("page_size") !== "25") throw new Error("invalid_directory_query");
+      || ![3, 10, 25, 100].includes(pageSize) || pageSize === 100 && !url.pathname.endsWith("/experimental/directory")
+      || !["0", "1"].includes(facets)) throw new Error("invalid_directory_query");
   const q = (params.get("q") || "").normalize("NFKC").toLowerCase().trim();
   const tokens = q.split(/[^\p{L}\p{N}_.-]+/u).filter(Boolean);
   if (q.length > 160 || tokens.length > 12) throw new Error("invalid_directory_query");
   if (tokens.length && !tokens.some(token => [...token].length >= 3)) throw new Error("search_too_short");
-  const query = { v: params.get("v"), page, sort, direction, q };
-  for (const field of ["source", "genome_type", "annotation", "dataset", "assay", ...DIRECTORY_RANKS]) {
+  const query = { v: params.get("v"), page, page_size: pageSize, facets, sort, direction, q };
+  for (const field of ["source", "genome_type", "annotation", "dataset", "assay", "reference_status", ...DIRECTORY_RANKS]) {
     query[field] = params.get(field) || "";
-    if (field === "assay" && query[field] === TERMSEQ_MODIFIED_ASSAY) query[field] = "Term-seq";
+    if (field === "assay" && query[field] === "3′ RNA-seq (modified from Term-seq)") query[field] = "Term-seq";
+    if (field === "assay") query[field] = displaySequencingMethod(query[field]);
     if (query[field].length > 160) throw new Error("invalid_directory_query");
   }
   for (const [field, allowed] of [["genome_type", ["isolate", "MAG", "SAG", "environmental", "unknown"]], ["annotation", ["Available", "Missing"]], ["dataset", ["experimental", "prediction", "augmentation"]]]) {
     if (query[field] && !allowed.includes(query[field])) throw new Error("invalid_directory_query");
   }
+  if (query.reference_status && !["unified","original"].includes(query.reference_status)) throw new Error("invalid_directory_query");
   return { query, tokens };
 }
 
@@ -1604,12 +2195,117 @@ async function directoryCachedValue(request, env, ctx, version, kind, params, lo
   keyUrl.searchParams.sort();
   const key = new Request(keyUrl), cache = globalThis.caches?.default;
   try { const hit = await cache?.match(key); if (hit) return hit.json(); } catch { /* Use D1 if the edge cache is unavailable. */ }
-  const value = ttl === 60 ? await load() : await cachedD1Lookup(env.BTED_DB, keyUrl.href, load);
+  const value = await cachedD1Lookup(env.BTED_DB, keyUrl.href, load);
   if (cache && value) {
     const task = cache.put(key, json(value, 200, { "cache-control": `public, max-age=60, s-maxage=${ttl}` })).catch(() => {});
     if (ttl !== 60 && ctx?.waitUntil) ctx.waitUntil(task); else await task;
   }
   return value;
+}
+
+// Membership, prediction counts and CDS batches can change under the same logical version.
+function directorySortTerms(query, collection) {
+  const accession = ["experimental", "gtdb"].includes(collection) ? "genome_id" : "accession_key";
+  const field = query.sort === "accession" ? accession : DIRECTORY_SORT[query.sort];
+  const terms = query.sort === "size" ? [{sql:"(size IS NULL)", field:"size", nulls:true, direction:"asc"}] : [];
+  terms.push({sql:field,field,direction:query.direction});
+  if (field !== accession) terms.push({sql:accession,field:accession,direction:"asc"});
+  if (accession !== "genome_id") terms.push({sql:"genome_id",field:"genome_id",direction:"asc"});
+  return terms;
+}
+
+function directoryOrder(query, experimental = false, collection = "") {
+  const retainedLast = experimental ? "(genome_id IN (SELECT source_accession FROM bted_reference_projections WHERE active=1)) ASC, " : "";
+  return retainedLast + directorySortTerms(query, experimental ? "experimental" : collection)
+    .map(term => `${experimental && term.field === "endpoints" ? "visible_endpoints" : term.sql} ${term.direction.toUpperCase()}`).join(", ");
+}
+
+async function directoryPageRows(request, env, query, collection, version, criteria, total, page, from, condition, binds, annotationCounts = null, offset = (page - 1) * query.page_size) {
+  if (collection === "gem" && query.sort === "annotation" && total > 0) {
+    // Page across annotation groups, reusing the existing accession index
+    // inside each group instead of sorting the full collection on every miss.
+    const groups = criteria.annotation ? [criteria.annotation]
+      : query.direction === "desc" ? ["Missing", "Available"] : ["Available", "Missing"];
+    const rows = [];
+    let skip = offset, remaining = query.page_size;
+    for (const annotation of groups) {
+      const scoped = {...criteria, annotation};
+      const count = criteria.annotation ? total : !Object.keys(criteria).length && annotationCounts
+        ? annotationCounts[annotation] || 0
+        : (await directoryCachedValue(request, env, null, version, "count", scoped, () =>
+          env.BTED_DB.prepare(`SELECT COUNT(*) AS total FROM ${from} WHERE ${condition} AND annotation=?`).bind(...binds, annotation).first())).total;
+      if (skip >= count) { skip -= count; continue; }
+      const take = Math.min(remaining, count - skip);
+      const orderedFrom = from === "hf_directory_genomes" ? "hf_directory_genomes INDEXED BY directory_accession" : from;
+      rows.push(...await directoryPageRows(request, env, {...query, sort:"accession", direction:"asc", page_size:take},
+        collection, version, scoped, count, 1, orderedFrom, `${condition} AND annotation=?`, [...binds, annotation], null, skip));
+      remaining -= take;
+      if (!remaining) break;
+      skip = 0;
+    }
+    return rows;
+  }
+  if (collection === "experimental" || total === 0) {
+    return (await env.BTED_DB.prepare(`SELECT hf_directory_genomes.* FROM ${from} WHERE ${condition} ORDER BY ${directoryOrder(query, collection === "experimental" && env.BTED_REFERENCE_PROJECTIONS === "on", collection)} LIMIT ${query.page_size} OFFSET ?`)
+      .bind(...binds, offset).all()).results;
+  }
+  const terms = directorySortTerms(query, collection), cache = globalThis.caches?.default;
+  const boundaryKey = position => {
+    const url = new URL("/__directory-cache", request.url);
+    const params = {version,kind:"page-boundary-v1",total,sort:query.sort,direction:query.direction,page_size:query.page_size,offset:position,...criteria};
+    for (const [key,value] of Object.entries(params)) url.searchParams.set(key,String(value));
+    url.searchParams.sort(); return new Request(url);
+  };
+  let boundary;
+  try { boundary = await (await cache?.match(boundaryKey(offset)))?.json(); } catch { /* A cache miss still supports arbitrary page links. */ }
+  const limit = Math.min(query.page_size, total - offset);
+  let backwards = false, skip = offset, where = condition, values = [...binds];
+  if (boundary && boundary.values?.length === terms.length) {
+    backwards = boundary.before;
+    const alternatives = [];
+    for (let i=0; i<terms.length; i++) {
+      const prefix = terms.slice(0,i).map(term=>`${term.sql} IS ?`);
+      const value=boundary.values[i], term=terms[i], ascending=(term.direction==="asc") !== backwards;
+      if (value === null && !ascending) continue;
+      const comparison = value === null ? `${term.sql} IS NOT NULL`
+        : ascending ? `${term.sql} > ?` : `(${term.sql} < ? OR ${term.sql} IS NULL)`;
+      alternatives.push(`(${[...prefix,comparison].join(" AND ")})`);
+      values.push(...boundary.values.slice(0,i), ...(value === null ? [] : [value]));
+    }
+    where += ` AND (${alternatives.join(" OR ") || "0"})`;
+    // An explicit leading bound lets SQLite seek the existing sort index;
+    // the lexicographic predicate above resolves ties without skipping rows.
+    if (!terms[0].nulls && boundary.values[0] !== null) {
+      const ascending = (terms[0].direction === "asc") !== backwards;
+      where += ` AND ${terms[0].sql} ${ascending ? ">=" : "<="} ?`;
+      values.push(boundary.values[0]);
+    }
+    skip = 0;
+  } else if (total - offset - limit < offset) {
+    // A cold link near the end starts at the nearest end of the ordered index.
+    backwards = true; skip = total - offset - limit;
+  }
+  const order = terms.map(term=>`${term.sql} ${(term.direction === "asc") !== backwards ? "ASC" : "DESC"}`).join(", ");
+  const rows = (await env.BTED_DB.prepare(`SELECT hf_directory_genomes.* FROM ${from} WHERE ${where} ORDER BY ${order} LIMIT ${limit} OFFSET ?`)
+    .bind(...values,skip).all()).results;
+  if (backwards) rows.reverse();
+  if (cache && rows.length) {
+    const boundaryValues = row => terms.map(term=>term.nulls ? Number(row[term.field] == null) : row[term.field] ?? null);
+    const put = (position,row,before) => cache.put(boundaryKey(position),json({values:boundaryValues(row),before},200,
+      {"cache-control":"public, max-age=60, s-maxage=604800"})).catch(()=>{});
+    const writes=[];
+    if (offset+rows.length<total) writes.push(put(offset+query.page_size,rows.at(-1),false));
+    if (offset>0) writes.push(put(Math.max(0,offset-query.page_size),rows[0],true));
+    await Promise.all(writes);
+  }
+  return rows;
+}
+
+function directoryCacheVersion(version, summary, collection, env) {
+  const recovery = summary.annotation_recovery;
+  const views = collection === "experimental" && env.BTED_REFERENCE_PROJECTIONS === "on" ? `:mapped:${env.BTED_COLLECTION_REVISION}` : "";
+  const base = `${version}:${summary.total}:${summary.feature_totals?.predictions ?? ""}${views}`;
+  return recovery ? `${base}:${recovery.revision}:${recovery.registered}` : base;
 }
 
 async function genomeDirectory(request, env, ctx, collection) {
@@ -1622,21 +2318,26 @@ async function genomeDirectory(request, env, ctx, collection) {
     if (!pin || query.v !== pin.version) return json({ error: "directory_version_changed" }, 409, { "cache-control": "no-store" });
     const summary = JSON.parse(pin.summary_json);
     if (query.assay && collection !== "experimental") return json({ error: "invalid_directory_query" }, 400, { "cache-control": "no-store" });
+    if (query.reference_status && (collection !== "experimental" || env.BTED_REFERENCE_PROJECTIONS !== "on")) return json({error:"invalid_directory_query"},400);
     if (query.source && !summary.sources.includes(query.source)) return json({ error: "invalid_directory_query" }, 400, { "cache-control": "no-store" });
     const storageVersion = summary.storage_version || query.v;
-    const criteria = Object.fromEntries(["source", "genome_type", "annotation", "dataset", "assay", ...DIRECTORY_RANKS, "q"]
+    const criteria = Object.fromEntries(["source", "genome_type", "annotation", "dataset", "assay", "reference_status", ...DIRECTORY_RANKS, "q"]
       .filter(field => field === "q" ? tokens.length : query[field]).map(field => [field, query[field]]));
-    const { condition, binds } = directoryConditions(storageVersion, criteria, env.BTED_EXPERIMENTAL_V05 === "on");
+    const projected = collection === "experimental" && env.BTED_REFERENCE_PROJECTIONS === "on";
+    const { condition, binds, from } = directoryConditions(storageVersion, criteria, env.BTED_EXPERIMENTAL_V05 === "on", collection, projected, env.BTED_STUDY_COUNTS);
     const fields = Object.keys(criteria), knownCount = fields.length === 0 ? summary.total
-      : fields.length === 1 && summary.counts[fields[0]] ? summary.counts[fields[0]][criteria[fields[0]]] ?? 0 : null;
-    const scope = await directoryFacets(request, env, ctx, query.v, storageVersion, summary, criteria, collection === "experimental");
+      : fields.length === 1 && !(projected && ["dataset", "assay"].includes(fields[0])) && summary.counts[fields[0]] ? summary.counts[fields[0]][criteria[fields[0]]] ?? 0 : null;
+    const cacheVersion = directoryCacheVersion(query.v, summary, collection, env);
+    // Search previews and subsequent pages need rows/counts, not new menu aggregates.
+    const scope = query.facets === "0" ? {facets: {}, total: null}
+      : await directoryFacets(request, env, ctx, cacheVersion, storageVersion, summary, criteria, collection);
     const facets = scope.facets;
-    const total = knownCount ?? scope.total ?? (await directoryCachedValue(request, env, ctx, query.v, "count", criteria, () =>
-      env.BTED_DB.prepare(`SELECT COUNT(*) AS total FROM hf_directory_genomes WHERE ${condition}`).bind(...binds).first(), collection === "experimental" ? 60 : 604800)).total;
-    const page = Math.max(1, Math.min(query.page, Math.ceil(total / 25)));
-    const order = `${query.sort === "size" ? "(size IS NULL), " : ""}${DIRECTORY_SORT[query.sort]} ${query.direction.toUpperCase()}, accession_key ASC`;
-    const { results } = await env.BTED_DB.prepare(`SELECT * FROM hf_directory_genomes WHERE ${condition} ORDER BY ${order} LIMIT 25 OFFSET ?`)
-      .bind(...binds, (page - 1) * 25).all();
+    const projections = collection === "experimental" ? await referenceProjections(env) : [];
+    if (query.facets !== "0" && collection === "experimental" && env.BTED_REFERENCE_PROJECTIONS === "on") facets.reference_status = ["unified","original"];
+    const total = knownCount ?? (await directoryCachedValue(request, env, ctx, cacheVersion, "count", criteria, () =>
+      scope.total !== null ? {total: scope.total} : env.BTED_DB.prepare(`SELECT COUNT(*) AS total FROM ${from} WHERE ${condition}`).bind(...binds).first(), collection === "experimental" ? 60 : 604800)).total;
+    const page = Math.max(1, Math.min(query.page, Math.ceil(total / query.page_size)));
+    const results = await directoryPageRows(request, env, query, collection, cacheVersion, criteria, total, page, from, condition, binds, summary.counts.annotation);
     const catalogueFields = "genome_id,batch,otu_id,organism,genome_type,otu_augmentation_span,otu_augmentation_window,rfam_training_span,rfam_training_window,annotation_status,tes_prediction,taxonomy,source_collection";
     if (env.BTED_RUNTIME_FIELDS === "on" && !["gtdb", "experimental"].includes(collection)) await runtimeRelease(env);
     const metadataRows = results.length && !["gtdb", "experimental"].includes(collection) ? (await env.BTED_DB.prepare(env.BTED_RUNTIME_FIELDS === "on"
@@ -1647,7 +2348,7 @@ async function genomeDirectory(request, env, ctx, collection) {
     const signalTrackCounts = new Map();
     const sequencingTechnologies = new Map();
     if (collection === "experimental" && results.length) {
-      const assayRows = await env.BTED_DB.prepare(`SELECT DISTINCT a.assembly_accession,a.assay FROM (${experimentalAssays(env.BTED_EXPERIMENTAL_V05 === "on")}) a
+      const assayRows = await env.BTED_DB.prepare(`SELECT DISTINCT a.assembly_accession,a.assay FROM (${experimentalAssays(env.BTED_EXPERIMENTAL_V05 === "on", projected)}) a
         WHERE a.assembly_accession IN (${results.map(() => "?").join(",")}) ORDER BY assay`)
         .bind(...results.map(row => row.genome_id)).all();
       for (const { assembly_accession, assay } of assayRows.results) {
@@ -1680,12 +2381,22 @@ async function genomeDirectory(request, env, ctx, collection) {
         row.sequencingTechnologies = sequencingTechnologies.get(item.genome_id) || [];
         row.filterData = Object.fromEntries(["accession_key", "organism_key", "source", "genome_type", "annotation", "endpoints", "predictions", "training", "size", "search_text", ...DIRECTORY_RANKS].map(key => [key, item[key]]));
         row.filterData.assay = row.sequencingTechnologies;
+        if (projected) {
+          row.dataset.nativeEndpoints = String(item.visible_native);
+          row.dataset.projectedEndpoints = String(item.visible_endpoints - item.visible_native);
+          row.dataset.sortEndpoints = String(item.visible_endpoints);
+          row.filterData.endpoints = item.visible_endpoints;
+          row.filterData.search_text = item.visible_search;
+          row.referenceStatus = projectionReferenceStatus(item.genome_id,projections);
+          row.filterData.reference_status = row.referenceStatus.status;
+          row.dataset.genomeReferenceStatus = row.referenceStatus.status;
+        }
       }
       if (item.size) row.referenceSize = [item.size, item.contigs];
       if (item.recovered_coverage) row.recoveredAnnotation = { coverage: item.recovered_coverage, matched_reference_contigs: item.recovered_matched, total_reference_contigs: item.recovered_total };
       return row;
     });
-    return json({ rows, total, page, page_size: 25, facets, sources: summary.sources }, 200,
+    return json({ rows, total, page, page_size: query.page_size, facets, sources: summary.sources }, 200,
       { "cache-control": "public, max-age=60", "x-bted-metadata-source": "d1" });
   } catch (error) {
     console.error("Genome directory:", error.message);
@@ -1694,9 +2405,15 @@ async function genomeDirectory(request, env, ctx, collection) {
 }
 
 async function collectionRelease(env, collection, request, ctx) {
-  const load = () => env.BTED_DB.prepare(
-    "SELECT c.*,r.reference_revision,r.annotation_revision,r.summary_json FROM bted_collections c JOIN hf_directory_releases r ON r.version=c.version WHERE c.collection=? AND r.status='ready'")
-    .bind(collection).first();
+  const load = async () => {
+    const row = await env.BTED_DB.prepare(
+      "SELECT c.*,r.reference_revision,r.annotation_revision,r.summary_json FROM bted_collections c JOIN hf_directory_releases r ON r.version=c.version WHERE c.collection=? AND r.status='ready'")
+      .bind(collection).first();
+    // Collection copy is presentation, not a change to scientific records or versions.
+    return row && collection === "experimental" ? { ...row,
+      label: "Experimental transcript 3′ ends",
+      description: "Published transcript 3′-end records with predictions and available signal tracks." } : row;
+  };
   return request ? directoryCachedValue(request, env, ctx, env.BTED_COLLECTION_REVISION || "unversioned", "collection-pointer-v1", {collection}, load, 60)
     : cachedD1Lookup(env.BTED_DB, `collection-v1:${collection}`, load);
 }
@@ -1712,7 +2429,8 @@ async function collectionSummary(env, request, ctx) {
       return { collection: key, label: row.label, version: row.version, taxonomy_label: row.taxonomy_label,
         taxonomy_system: row.taxonomy_system, taxonomy_version: row.taxonomy_version,
         description: row.description, total: summary.total, source_genome_count: row.source_genome_count,
-        partial: Boolean(row.partial), feature_totals: summary.feature_totals, phylum_counts: phylumCounts };
+        partial: Boolean(row.partial), feature_totals: summary.feature_totals, phylum_counts: phylumCounts,
+        ...(summary.coverage ? { coverage: summary.coverage } : {}) };
     }));
     return json({ metadata_source: "d1", collections }, 200, { "cache-control": "public, max-age=60", "x-bted-metadata-source": "d1" });
   } catch { return json({ error: "collections_unavailable" }, 503, { "cache-control": "no-store" }); }
@@ -1737,6 +2455,26 @@ function applyCollectionTaxonomy(data, classifications) {
   return Object.assign(data, { classifications, taxonomy: taxonomyString(primary), taxonomy_label: primary.label, taxonomy_url: primary.source_url });
 }
 
+function byteResponse(request, bytes, range) {
+  let start = 0, end = bytes.length - 1;
+  if (range) {
+    const [left, right] = range.slice(6).split("-");
+    const first = left ? Number(left) : Number(right);
+    const last = right ? Number(right) : end;
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) ||
+        (!left && first === 0) || (left && (first >= bytes.length || last < first))) {
+      return json({ error: "invalid_range" }, 416, { "content-range": `bytes */${bytes.length}` });
+    }
+    start = left ? first : Math.max(0, bytes.length - first);
+    end = left ? Math.min(last, end) : end;
+  }
+  return new Response(request.method === "HEAD" ? null : bytes.subarray(start, end + 1), {
+    status: range ? 206 : 200,
+    headers: { "content-type": "application/octet-stream", "content-length": String(end - start + 1),
+      ...(range ? { "content-range": `bytes ${start}-${end}/${bytes.length}` } : {}) },
+  });
+}
+
 const GTDB_FILES = new Map([
   ["reference.fa.gz", "reference/reference.fa.gz"], ["reference.fa.gz.fai", "reference/reference.fa.gz.fai"],
   ["reference.fa.gz.gzi", "reference/reference.fa.gz.gzi"], ["prediction.gff3.gz", "predictions/prediction.gff3.gz"],
@@ -1745,67 +2483,154 @@ const GTDB_FILES = new Map([
 ]);
 
 async function gtdbMetadata(env, release, id) {
-  const row = await cachedD1Lookup(env.BTED_DB, `gtdb:${release.version}:${id}`, () => env.BTED_DB.prepare(
-    "SELECT d.*,a.asset_group,a.asset_revision FROM hf_directory_genomes d JOIN gtdb_genome_assets a ON a.version=d.version AND a.genome_id=d.genome_id WHERE d.version=? AND d.genome_id=?")
-    .bind(release.version, id).first());
+  const row = await cachedD1Lookup(env.BTED_DB, `gtdb-annotation-v2:${release.version}:${id}`, () => env.BTED_DB.prepare(
+    "SELECT d.*,a.asset_group,a.asset_revision,ga.source AS gtdb_annotation_source,ga.annotation_revision AS gtdb_annotation_revision,ga.gff3_path AS gtdb_gff3_path,ga.tbi_path AS gtdb_tbi_path,ga.cds_count AS gtdb_cds_count,ga.gff3_bytes AS gtdb_gff3_bytes,ga.tbi_bytes AS gtdb_tbi_bytes,ga.reference_validation AS gtdb_reference_validation,ga.evidence_json AS gtdb_annotation_evidence,ga.status AS gtdb_annotation_status FROM hf_directory_genomes d JOIN gtdb_genome_assets a ON a.version=d.version AND a.genome_id=d.genome_id LEFT JOIN gtdb_genome_annotations ga ON ga.version=d.version AND ga.genome_id=d.genome_id WHERE d.version=? AND d.genome_id=?")
+    .bind(JSON.parse(release.summary_json).storage_version || release.version, id).first());
   if (!row) return null;
   if (!/^\d{4}$/.test(row.asset_group) || !/^[0-9a-f]{40}$/.test(row.asset_revision)) throw new Error("invalid_gtdb_asset_pin");
   const base = `https://huggingface.co/datasets/liurulong/terminator/resolve/${row.asset_revision}/v0.5.0/GTDB-TES-predictions/genomes/${row.asset_group}/${id}/`;
-  const browser_files = Object.fromEntries([...GTDB_FILES].filter(([file]) => !file.startsWith("genes") || row.annotation === "Available")
-    .map(([file, path]) => [file, { url: base + path }]));
+  const browser_files = Object.fromEntries([...GTDB_FILES].filter(([file]) => !file.startsWith("genes"))
+    .map(([file, path]) => [file, { url: base + path, revision: row.asset_revision }]));
+  let annotation = { status: row.annotation === "Available" ? "matched" : "unavailable", source: null, source_label: null,
+    display_name: "Reference gene annotation", explanation: "Annotation supplied with this exact assembly version.", cds_count: 0 };
+  if (row.gtdb_annotation_status === "verified" && row.annotation === "Available") {
+    if (row.gtdb_annotation_source !== "GTDB R207 published gene prediction"
+        || !/^[0-9a-f]{40}$/.test(row.gtdb_annotation_revision)
+        || row.gtdb_gff3_path !== "annotations/gtdb-r207/genes.gff3.gz"
+        || row.gtdb_tbi_path !== row.gtdb_gff3_path + ".tbi"
+        || !["exact_sequence", "prodigal_ambiguity_masked"].includes(row.gtdb_reference_validation)
+        || !Number.isSafeInteger(row.gtdb_cds_count) || row.gtdb_cds_count < 1) throw new Error("invalid_gtdb_annotation_binding");
+    const annotationBase = `https://huggingface.co/datasets/liurulong/terminator/resolve/${row.gtdb_annotation_revision}/v0.5.0/GTDB-TES-predictions/genomes/${row.asset_group}/${id}/`;
+    browser_files["genes.gff3.gz"] = { url: annotationBase + row.gtdb_gff3_path, revision: row.gtdb_annotation_revision,
+      ...(Number.isSafeInteger(row.gtdb_gff3_bytes) && row.gtdb_gff3_bytes > 0 ? {bytes:row.gtdb_gff3_bytes} : {}) };
+    browser_files["genes.gff3.gz.tbi"] = { url: annotationBase + row.gtdb_tbi_path, revision: row.gtdb_annotation_revision,
+      ...(Number.isSafeInteger(row.gtdb_tbi_bytes) && row.gtdb_tbi_bytes > 0 ? {bytes:row.gtdb_tbi_bytes} : {}) };
+    annotation = { status: "matched", source: "GTDB R207", source_label: row.gtdb_annotation_source,
+      display_name: "CDS predictions (GTDB R207)", reference_validation: row.gtdb_reference_validation,
+      explanation: row.gtdb_reference_validation === "prodigal_ambiguity_masked"
+        ? "GTDB R207 CDS coordinates and sequences validated against this reference, accounting for Prodigal's masking of IUPAC ambiguity as N."
+        : "GTDB R207 CDS predictions matched to this exact reference sequence.", cds_count: row.gtdb_cds_count };
+  } else if (row.annotation === "Available") {
+    for (const [file, path] of GTDB_FILES) {
+      if (file.startsWith("genes")) browser_files[file] = { url: base + path, revision: row.asset_revision };
+    }
+    annotation = { ...annotation, source: "NCBI", source_label: "NCBI exact assembly annotation" };
+  }
+  const evidence = row.gtdb_annotation_evidence ? JSON.parse(row.gtdb_annotation_evidence) : {};
+  // Only reviewed, sequence-matched assemblies may reuse an experimental prediction bundle.
+  const bundle = JSON.parse(release.summary_json).gtdb_prediction_sets?.[id];
+  if (bundle) {
+    if (!/^BATTER-TPE-\d{8}$/.test(bundle.run) || !/^[0-9a-f]{40}$/.test(bundle.revision)
+        || bundle.count !== row.predictions || bundle.contigs.length + bundle.other.length !== row.contigs)
+      throw new Error("invalid_gtdb_prediction_binding");
+    const root = `https://huggingface.co/datasets/liurulong/terminator/resolve/${bundle.revision}/v0.5.0/genomes/experimental-only/${id}/predictions/${bundle.run}/`;
+    for (const file of ["prediction.gff3.gz", "prediction.gff3.gz.tbi", "prediction.bed"]) {
+      browser_files[file] = { url: root + file, revision: bundle.revision };
+    }
+    // Preserve the compressed GTDB download endpoint for existing clients.
+    browser_files["prediction.bed.gz"] = {
+      url: `/api/collections/gtdb/${id}/files/prediction.bed.gz?asset_revision=${bundle.revision}`,
+      revision: bundle.revision,
+    };
+  }
+  const predictionMethods = bundle ? "BATTER-TPE" : evidence.prediction_methods
+    ? [...new Set(Object.keys(evidence.prediction_methods).flatMap(method => method.split(",")))].map(method => method === "batter" ? "BATTER-TPE" : method).join(", ")
+    : "BATTER-TPE";
   return { genome_id: id, organism: row.organism, revision: release.reference_revision, asset_revision: row.asset_revision,
     collection_label: release.label, collection: "GTDB R207.0", taxonomy_label: release.taxonomy_label,
     taxonomy_url: "https://data.gtdb.ecogenomic.org/releases/release207/207.0/", genome_type: row.genome_type,
     taxonomy: "d__Bacteria;" + ["phylum", "class", "order", "family", "genus", "species"].map(rank => `${rank[0]}__${row[rank]}`).join(";"),
-    source_collection: row.source, reference: { source: "NCBI exact assembly version", bases: row.size, contigs: row.contigs },
-    prediction_method: "BATTER-TPE", feature_counts: { tes_prediction: row.predictions, otu_augmentation_span: 0, rfam_training_span: 0 },
-    annotation: { status: row.annotation === "Available" ? "matched" : "unavailable" }, browser_files };
+    source_collection: row.source, reference: { source: evidence.reference_source || "NCBI exact assembly version", bases: row.size, contigs: row.contigs },
+    prediction_set: bundle || { revision: row.asset_revision, run: "GTDB R207.0" },
+    prediction_method: predictionMethods, feature_counts: { tes_prediction: row.predictions, otu_augmentation_span: 0, rfam_training_span: 0 },
+    annotation, browser_files };
+}
+
+function gtdbDisplayLabel(label) {
+  return label?.replace(/GTDB R207(?:\.0)?/g, "GTDB");
 }
 
 async function gtdbConfig(request, metadata) {
   const id = metadata.genome_id;
   // The D1 catalogue registers both membership and each genome's immutable scientific revision.
-  const fileUrl = file => new URL(`/api/collections/gtdb/${id}/files/${file}?revision=${metadata.revision}`, request.url).href;
+  const fileUrl = file => new URL(`/api/collections/gtdb/${id}/files/${file}?revision=${metadata.revision}&asset_revision=${metadata.browser_files[file].revision || metadata.asset_revision}`, request.url).href;
   const uri = file => ({ uri: fileUrl(file), locationType: "UriLocation" });
   const index = await fetch(metadata.browser_files["reference.fa.gz.fai"].url, { cf: { cacheTtl: 86400, cacheEverything: true } });
   if (!index.ok) throw new Error("gtdb_reference_unavailable");
   const contigs = new Map((await index.text()).trim().split(/\r?\n/).map(line => { const [ref, length] = line.split("\t"); return [ref, Number(length)]; }));
   if (contigs.size !== metadata.reference.contigs || [...contigs.values()].some(n => !Number.isSafeInteger(n) || n < 1)
       || [...contigs.values()].reduce((a, b) => a + b, 0) !== metadata.reference.bases) throw new Error("gtdb_reference_mismatch");
-  const sequence = { type: "ReferenceSequenceTrack", trackId: "gtdb_reference", name: "Reference sequence", adapter: {
+  const sequence = { type: "ReferenceSequenceTrack", trackId: "gtdb_reference", name: "Reference sequence",
+    metadata: referenceTrackMetadata(id, gtdbDisplayLabel(metadata.reference.source), metadata.reference, `https://www.ncbi.nlm.nih.gov/datasets/genome/${id}/`), adapter: {
     type: "BgzipFastaAdapter", fastaLocation: uri("reference.fa.gz"), faiLocation: uri("reference.fa.gz.fai"), gziLocation: uri("reference.fa.gz.gzi") } };
   const tracks = [];
+  const set = metadata.prediction_set;
+  const referenceMap = set.aliases || {};
+  const mapped = new Map([...contigs].filter(([ref]) => !set.other?.includes(ref))
+    .map(([ref, length]) => [referenceMap[ref] || ref, length]));
+  if (set.contigs && (mapped.size !== set.contigs.length || set.contigs.some(ref => !mapped.has(ref))))
+    throw new Error("prediction_reference_mismatch");
   let predictionCounts = contigs.size === 1 ? { [contigs.keys().next().value]: metadata.feature_counts.tes_prediction } : null;
   if (!predictionCounts) {
     try {
       const response = await fetch(metadata.browser_files["prediction.gff3.gz.tbi"].url, { cf: { cacheTtl: 86400, cacheEverything: true } });
       if (response.ok) {
         const { gunzipSync } = await import("node:zlib");
-        predictionCounts = tabixContigCounts(gunzipSync(new Uint8Array(await response.arrayBuffer())), contigs, metadata.feature_counts.tes_prediction);
+        const counts = tabixContigCounts(gunzipSync(new Uint8Array(await response.arrayBuffer())), mapped, metadata.feature_counts.tes_prediction);
+        if (counts) predictionCounts = Object.fromEntries([...contigs.keys()].filter(ref => !set.other?.includes(ref))
+          .map(ref => [ref, counts[referenceMap[ref] || ref]]));
       }
     } catch { /* Optional index statistics must not be presented as zero records. */ }
   }
-  for (const [kind, file, name] of [["reference", "genes.gff3.gz", "Reference gene annotation"], ["prediction", "prediction.gff3.gz", "Predicted regions"]]) {
+  for (const [kind, file, name] of [["reference", "genes.gff3.gz", gtdbDisplayLabel(metadata.annotation.display_name)], ["prediction", "prediction.gff3.gz", "Predicted terminators"]]) {
     if (!metadata.browser_files[file]) continue;
     const trackId = kind === "reference" ? "gtdb_genes" : "gtdb_prediction";
-    tracks.push({ type: "FeatureTrack", trackId, name, assemblyNames: [id], category: [kind === "prediction" ? "Predicted regions" : "Reference annotation"],
+    tracks.push({ type: "FeatureTrack", trackId, name, assemblyNames: [id], category: [kind === "prediction" ? "Predicted terminators" : "Reference annotation"],
       adapter: { type: "Gff3TabixAdapter", gffGzLocation: uri(file), index: { location: uri(file + ".tbi"), indexType: "TBI" } },
       displays: [{ type: "LinearBasicDisplay", displayId: `${trackId}_display`, height: kind === "prediction" ? 160 : 130, showLabels: false,
         ...(kind === "reference" ? { jexlFilters: ["get(feature,'type')!='region'"] } : {}),
         renderer: { type: "SvgFeatureRenderer", showLabels: false, showDescriptions: false, color1: "jexl:btedStrandColor(feature)", color2: "jexl:btedStrandColor(feature)",
           ...(kind === "prediction" ? { height: 14, labels: { name: "jexl:btedFeatureLabel(feature)" }, mouseover: "jexl:btedPredictionTooltip(feature)" } : { labels: { name: "jexl:btedAnnotationLabel(feature)" }, mouseover: "jexl:btedAnnotationTooltip(feature)" }) } }],
-      metadata: { btedAbout: { kind, title: name, assembly: id, evidence: kind === "prediction" ? "Model prediction" : "NCBI gene annotation",
-        ...(kind === "prediction" ? { record_count: metadata.feature_counts.tes_prediction } : {}),
-        explanation: kind === "prediction" ? "BATTER-TPE predicted intervals on GTDB R207.0 assemblies. Hollow flags mark interval 3′ boundaries, not experimentally measured ends." : "Annotation supplied with this exact assembly version.",
-        gff3_url: metadata.browser_files[file].url }, btedContigCounts: kind === "prediction" ? predictionCounts : null } });
+      metadata: { btedAbout: { kind, title: name, assembly: id, evidence: kind === "prediction" ? "Model prediction" : gtdbDisplayLabel(metadata.annotation.source_label),
+        ...(kind === "prediction" ? { assay: metadata.prediction_method, prediction_run: gtdbDisplayLabel(set.run), prediction_revision: set.revision, doi_url: "https://doi.org/10.1186/s40168-026-02454-1" }
+          : { annotation_source: gtdbDisplayLabel(metadata.annotation.source), annotation_type: metadata.annotation.source === "GTDB R207" ? "CDS predictions" : "Gene annotation",
+            count_unit: "CDS", source_url: metadata.annotation.source === "GTDB R207" ? "https://data.gtdb.ecogenomic.org/releases/release207/207.0/" : `https://www.ncbi.nlm.nih.gov/datasets/genome/${id}/` }),
+        ...(kind === "prediction" ? { record_count: metadata.feature_counts.tes_prediction }
+          : metadata.annotation.cds_count > 0 ? { record_count: metadata.annotation.cds_count } : {}),
+        explanation: kind === "prediction" ? "The arrowhead marks the 3′ boundary of the predicted interval." : gtdbDisplayLabel(metadata.annotation.explanation),
+        gff3_url: metadata.browser_files[file].url }, btedContigCounts: kind === "prediction" ? predictionCounts : null,
+        ...(kind === "prediction" && set.contigs ? { btedReferenceMap: referenceMap, btedUncovered: set.other } : {}),
+        ...(kind === "prediction" ? { btedDownloads: ["prediction.bed.gz", "prediction.gff3.gz"].map(name => ({
+          kind: "prediction", label: name.endsWith(".bed.gz") ? "Predicted terminators (BED)" : "Predicted terminators (GFF3)",
+          url: fileUrl(name), filename: `${id}.${name}`,
+        })) } : {}) } });
   }
   const ref = contigs.keys().next().value;
-  return { plugins: [{ name: "BTEDTrackPlugin", esmUrl: new URL(BTED_PLUGIN_PATH, request.url).href }], assemblies: [{ name: id, sequence }], tracks,
-    defaultSession: { name: `GTDB R207.0 · ${id}`, views: [{ id: "gtdb_view", type: "LinearGenomeView", bpPerPx: 1, offsetPx: 0,
+  return { configuration: btedExperimentalTheme(), plugins: [{ name: "BTEDTrackPlugin", esmUrl: new URL(BTED_PLUGIN_PATH, request.url).href }], assemblies: [{ name: id, sequence }], tracks,
+    defaultSession: { name: `GTDB · ${id}`, views: [{ id: "gtdb_view", type: "LinearGenomeView", bpPerPx: 1, offsetPx: 0,
       displayedRegions: [{ refName: ref, start: 0, end: contigs.get(ref), assemblyName: id, reversed: false }],
       tracks: [{ id: "gtdb_sequence", type: "ReferenceSequenceTrack", configuration: sequence.trackId, displays: [{ type: "LinearReferenceSequenceDisplay", configuration: sequence.trackId + "-LinearReferenceSequenceDisplay", showTranslation: true, heightPreConfig: 120 }] },
         ...tracks.map(track => ({ id: track.trackId, type: "FeatureTrack", configuration: track.trackId, displays: [{ type: "LinearBasicDisplay", configuration: track.displays[0].displayId }] }))] }] },
     metadata: { collection: "gtdb", revision: metadata.revision, asset_revision: metadata.asset_revision, taxonomy: metadata.taxonomy_label } };
+}
+
+const gemOtuShards = new Map();
+
+async function resolveGemOtu(request, env, otuId) {
+  if (!/^OTU-\d+$/.test(otuId)) return null;
+  let sum = 0;
+  for (let i = 0; i < otuId.length; i++) sum += otuId.charCodeAt(i);
+  const shard = sum % 32;
+  const cacheKey = `${env.BTED_COLLECTION_REVISION || ""}:${shard}`;
+  let mapping = gemOtuShards.get(cacheKey);
+  if (!mapping) {
+    if (!env.ASSETS || typeof env.ASSETS.fetch !== "function") throw new Error("gem_otu_assets_unavailable");
+    const response = await env.ASSETS.fetch(new Request(new URL(`/assets/gem-otus/${shard}.json`, request.url)));
+    if (!response.ok) throw new Error("gem_otu_shard_unavailable");
+    mapping = await response.json();
+    gemOtuShards.set(cacheKey, mapping);
+  }
+  return Object.hasOwn(mapping, otuId) ? mapping[otuId] : null;
 }
 
 async function collectionGenome(request, env, collection, id, action, file) {
@@ -1816,17 +2641,19 @@ async function collectionGenome(request, env, collection, id, action, file) {
     const url = new URL(request.url);
     if (url.searchParams.has("url") || url.searchParams.has("revision") && url.searchParams.get("revision") !== release.reference_revision)
       return json({ error: "collection_version_changed" }, 409, { "cache-control": "no-store" });
+    const lookupId = collection === "gem" ? await resolveGemOtu(request, env, id) : id;
+    if (!lookupId) return json({ error: "genome_not_found" }, 404);
     if (action === "taxonomy") {
-      const exists = await env.BTED_DB.prepare("SELECT genome_id FROM hf_directory_genomes WHERE version=? AND genome_id=?").bind(JSON.parse(release.summary_json).storage_version || release.version,id).first();
-      return exists ? json({ metadata_source: "d1", collection, genome_id: id, version: release.version, ...await collectionTaxonomies(env,release,id) }, 200,
+      const exists = await env.BTED_DB.prepare("SELECT genome_id FROM hf_directory_genomes WHERE version=? AND genome_id=?").bind(JSON.parse(release.summary_json).storage_version || release.version,lookupId).first();
+      return exists ? json({ metadata_source: "d1", collection, genome_id: lookupId, version: release.version, ...await collectionTaxonomies(env,release,lookupId) }, 200,
         { "x-bted-metadata-source": "d1" }) : json({ error: "genome_not_found" },404);
     }
     if (collection === "gem") {
-      const response = await batterApi(request, env, [null, id, action, file], true);
+      const response = await batterApi(request, env, [null, lookupId, action, file], true);
       if (!response.ok || action === "files") return response;
       const data = await response.json();
       if (action === "config") data.metadata = { ...data.metadata, collection: "gem" };
-      else applyCollectionTaxonomy(Object.assign(data, { collection_label: release.label }), await collectionTaxonomies(env,release,id));
+      else applyCollectionTaxonomy(Object.assign(data, { collection_label: release.label }), await collectionTaxonomies(env,release,lookupId));
       return json(data, 200, { "cache-control": "public, max-age=60", "x-bted-metadata-source": "d1" });
     }
     if (collection === "experimental") {
@@ -1848,23 +2675,35 @@ async function collectionGenome(request, env, collection, id, action, file) {
       const ids = new Set(config.tracks.map(t => t.trackId));
       for (const view of config.defaultSession.views) view.tracks = view.tracks.filter(t => t.type === "ReferenceSequenceTrack" || ids.has(t.configuration));
       config.metadata = { ...config.metadata, collection: "experimental" };
-      return json(config, 200, { "cache-control": "public, max-age=60", "x-bted-metadata-source": "d1" });
+      return json(applyPrimaryEndpointClassification(config), 200, { "cache-control": "public, max-age=60", "x-bted-metadata-source": "d1" });
     }
     if (!/^GC[AF]_\d+\.\d+$/.test(id)) return json({ error: "genome_not_found" }, 404);
     const metadata = await gtdbMetadata(env, release, id);
     if (!metadata) return json({ error: "genome_not_found" }, 404);
     if (!action) return json(applyCollectionTaxonomy(metadata, await collectionTaxonomies(env,release,id)), 200, { "cache-control": "public, max-age=60", "x-bted-metadata-source": "d1" });
-    if (action === "config") return json(await gtdbConfig(request, metadata), 200, { "cache-control": "public, max-age=60", "x-bted-metadata-source": "d1" });
+    if (action === "config") return json(applyPrimaryEndpointClassification(await gtdbConfig(request, metadata)), 200, { "cache-control": "public, max-age=60", "x-bted-metadata-source": "d1" });
     const asset = metadata.browser_files[file];
     if (!asset) return json({ error: "file_not_registered" }, 404);
+    if (url.searchParams.has("asset_revision") && url.searchParams.get("asset_revision") !== (asset.revision || metadata.asset_revision))
+      return json({ error: "scientific_version_changed" }, 409, { "cache-control": "no-store" });
     const range = request.headers.get("range");
     if (range && !/^bytes=(?:\d+-\d*|-\d+)$/.test(range)) return json({ error: "invalid_range" }, 416);
+    if (file === "prediction.bed.gz" && metadata.browser_files["prediction.bed"]) {
+      const bed = await fetch(metadata.browser_files["prediction.bed"].url, { cf: { cacheTtl: 86400, cacheEverything: true } });
+      if (bed.status !== 200) throw new Error("prediction_bed_unavailable");
+      const { gzipSync } = await import("node:zlib");
+      const result = byteResponse(request, gzipSync(new Uint8Array(await bed.arrayBuffer()), { level: 1 }), range);
+      result.headers.set("x-bted-revision", asset.revision);
+      result.headers.set("accept-ranges", "bytes");
+      if (result.ok) result.headers.set("content-type", "application/gzip");
+      return result;
+    }
     const upstream = await fetch(asset.url, { method: request.method, headers: range ? { range } : {}, cf: { cacheTtl: 86400, cacheEverything: true } });
     if (![200, 206].includes(upstream.status)) return json({ error: "gtdb_file_unavailable" }, upstream.status === 416 ? 416 : 503, { "cache-control": "no-store" });
     if (upstream.status === 206 && !/^bytes \d+-\d+\/\d+$/.test(upstream.headers.get("content-range") || "")) return json({ error: "upstream_range_mismatch" }, 502);
     const headers = new Headers();
     for (const key of RESPONSE_HEADERS) if (upstream.headers.has(key)) headers.set(key, upstream.headers.get(key));
-    headers.set("accept-ranges", "bytes"); headers.set("cache-control", "public, max-age=86400"); headers.set("x-bted-revision", metadata.asset_revision);
+    headers.set("accept-ranges", "bytes"); headers.set("cache-control", "public, max-age=86400"); headers.set("x-bted-revision", asset.revision || metadata.asset_revision);
     return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers });
   } catch (error) { console.error("Collection genome:", error.message); return json({ error: "collection_data_unavailable" }, 503, { "cache-control": "no-store" }); }
 }
@@ -2003,7 +2842,7 @@ export function combineGenomeTracks(config, experimental, verified, metadata) {
     config.assemblies.push(...experimental.assemblies);
     config.tracks.push(...experimental.tracks);
     config.defaultSession.views.push(...experimental.defaultSession.views);
-    return config;
+    return predictionTracksLast(config);
   }
   const aliases = Object.entries(verified.aliases || {}).filter(([alias, ref]) => alias !== ref).map(([alias, ref]) => `${ref}\t${alias}`).join("\n");
   if (aliases) config.assemblies[0].refNameAliases = { adapter: { type: "RefNameAliasAdapter", location: { uri: "data:text/plain," + encodeURIComponent(aliases + "\n"), locationType: "UriLocation" } } };
@@ -2022,7 +2861,7 @@ export function combineGenomeTracks(config, experimental, verified, metadata) {
   const available = new Set(tracks.map(track => track.trackId));
   const sessionTracks = experimental.defaultSession.views.flatMap(view => view.tracks).filter(track => available.has(track.configuration));
   config.defaultSession.views[0].tracks.push(...sessionTracks);
-  return config;
+  return predictionTracksLast(config);
 }
 
 async function batterFileBytes(url, file) {
@@ -2101,10 +2940,12 @@ export function augmentationContigCounts(text, contigs, expected) {
   return { counts: Object.fromEntries(Object.entries(breakdown).map(([ref, n]) => [ref, n.otu + n.rfam])), breakdown };
 }
 
-async function batterConfig(request, metadata) {
+async function batterConfig(request, metadata, displayId = metadata.genome_id) {
   const id = metadata.genome_id;
   const uri = file => ({ uri: metadata.browser_files[file].url, locationType: "UriLocation" });
-  const reference = { type: "ReferenceSequenceTrack", trackId: "batter_refseq", name: "Reference sequence", adapter: { type: "BgzipFastaAdapter", fastaLocation: uri("reference.fa.gz"), faiLocation: uri("reference.fa.gz.fai"), gziLocation: uri("reference.fa.gz.gzi") } };
+  const reference = { type: "ReferenceSequenceTrack", trackId: "batter_refseq", name: "Reference sequence",
+    metadata: referenceTrackMetadata(displayId, metadata.reference.source, metadata.reference),
+    adapter: { type: "BgzipFastaAdapter", fastaLocation: uri("reference.fa.gz"), faiLocation: uri("reference.fa.gz.fai"), gziLocation: uri("reference.fa.gz.gzi") } };
   const fai = new TextDecoder().decode(await batterFileBytes(uri("reference.fa.gz.fai").uri, metadata.files["reference.fa.gz.fai"]));
   const contigs = new Map(fai.trim().split(/\r?\n/).map(line => { const [ref, size] = line.split("\t"); return [ref, Number(size)]; }));
   if ([...contigs.values()].some(length => !Number.isSafeInteger(length) || length < 1)) throw new Error("reference_index_invalid");
@@ -2126,28 +2967,33 @@ async function batterConfig(request, metadata) {
   }
   const tracks = [];
   function addTrack(trackId, name, file, renderer, height, explanation) {
-    tracks.push({ type: "FeatureTrack", trackId, name, assemblyNames: [id], category: [trackId === "batter_prediction" ? "Predicted regions" : trackId === "batter_genes" ? "Reference annotation" : "Augmented regions"],
+    tracks.push({ type: "FeatureTrack", trackId, name, assemblyNames: [id], category: [trackId === "batter_prediction" ? "Predicted terminators" : trackId === "batter_genes" ? "Reference annotation" : "Putative terminators"],
       adapter: file.endsWith(".gff3") ? { type: "Gff3Adapter", gffLocation: uri(file) }
         : { type: "Gff3TabixAdapter", gffGzLocation: uri(file), index: { location: uri(file + ".tbi"), indexType: "TBI" } },
       displays: [{ type: "LinearBasicDisplay", displayId: trackId + "_display", height, showLabels: false, renderer: { type: "SvgFeatureRenderer", showLabels: false, ...renderer } }],
-      metadata: { btedAbout: { kind: trackId === "batter_genes" ? "reference" : "augmentation", title: name, assembly: id, evidence: trackId === "batter_genes" ? "Reference annotation" : "OTU-derived regions and Rfam-derived regions", ...(trackId === "batter_augmentation" ? { record_count: augmented } : {}), explanation, doi_url: "https://doi.org/10.1186/s40168-026-02454-1", gff3_url: uri(file).uri },
+      metadata: { btedAbout: { kind: trackId === "batter_genes" ? "reference" : "augmentation", title: name, assembly: displayId, evidence: trackId === "batter_genes" ? "Reference annotation" : "BATTER training candidates (OTU-derived and Rfam-derived spans)", ...(trackId === "batter_augmentation" ? { record_count: augmented } : {}), explanation, doi_url: "https://doi.org/10.1186/s40168-026-02454-1", gff3_url: uri(file).uri },
         btedDownloads: [{ kind: "reference", label: name + " GFF3", url: uri(file).uri, filename: id + "." + file }] } });
   }
   if (!metadata.annotation.recovered && metadata.annotation.status === "matched" && metadata.browser_files["genes.gff3.gz"] && metadata.browser_files["genes.gff3.gz.tbi"]) {
     addTrack("batter_genes", "Reference gene annotation", "genes.gff3.gz", { showDescriptions: false, color1: "jexl:btedStrandColor(feature)", color2: "jexl:btedStrandColor(feature)" }, 130, "Gene annotation matched to this reference.");
+    Object.assign(tracks.at(-1).metadata.btedAbout, { annotation_source: metadata.annotation.source,
+      annotation_type: "Gene annotation", source_url: metadata.annotation.source_url });
   }
   if (metadata.annotation.recovered && metadata.browser_files["genes.gff3"]) {
     const annotation = metadata.annotation;
     const explanation = `${annotation.annotation_origin_label ? annotation.annotation_origin_label + ". " : ""}Annotation: ${annotation.matched_reference_contigs}/${annotation.total_reference_contigs} contigs${annotation.coverage === "partial" ? " (partial)" : ""}.`;
     addTrack("batter_genes", "Reference gene annotation", "genes.gff3", { showDescriptions: false, color1: "jexl:btedStrandColor(feature)", color2: "jexl:btedStrandColor(feature)" }, 130, explanation);
-    tracks.at(-1).metadata.btedAbout = { kind: "reference", title: "Gene annotation", assembly: id,
-      reference: `${id} · ${annotation.matched_reference_contigs}/${annotation.total_reference_contigs} contigs${annotation.coverage === "partial" ? " (partial)" : ""}`,
+    tracks.at(-1).metadata.btedAbout = { kind: "reference", title: "Gene annotation", assembly: displayId,
+      reference: `${displayId} · ${annotation.matched_reference_contigs}/${annotation.total_reference_contigs} contigs${annotation.coverage === "partial" ? " (partial)" : ""}`,
       evidence: annotation.source_annotation_type, annotation_origin: annotation.annotation_origin,
+      annotation_source: annotation.annotation_origin_label || "Published annotation",
+      annotation_type: annotation.source_annotation_type?.replace(/^published_/, "").replaceAll("_", " "),
+      matched_contigs: `${annotation.matched_reference_contigs} / ${annotation.total_reference_contigs}`, count_unit: "features",
       explanation, record_count: annotation.features,
       gff3_url: uri("genes.gff3").uri, source_url: annotation.source_url };
   }
   if (augmented || counts.otu_augmentation_window || counts.rfam_training_window) {
-    addTrack("batter_augmentation", "Augmented regions", "augmentation.gff3.gz", { color1: "jexl:btedAugmentationColor(feature)", color2: "jexl:btedAugmentationColor(feature)", labels: { name: "jexl:btedFeatureLabel(feature)" }, mouseover: "jexl:btedFeatureLabel(feature)", height: 14 }, 96, "OTU-derived regions and Rfam-derived regions. Counts exclude context windows.");
+    addTrack("batter_augmentation", "Putative terminators", "augmentation.gff3.gz", { color1: "jexl:btedAugmentationColor(feature)", color2: "jexl:btedAugmentationColor(feature)", labels: { name: "jexl:btedFeatureLabel(feature)" }, mouseover: "jexl:btedFeatureLabel(feature)", height: 14 }, 96, "BATTER data-augmentation training candidates (OTU-derived and Rfam-derived spans). Counts exclude sequence context windows.");
   }
   for (const track of tracks) {
     if (track.trackId === "batter_genes") {
@@ -2162,9 +3008,9 @@ async function batterConfig(request, metadata) {
     }
   }
   if (counts.tes_prediction > 0) {
-    addTrack("batter_prediction", "Predicted regions", "prediction.gff3.gz", { color1: "jexl:btedStrandColor(feature)", color2: "jexl:btedStrandColor(feature)", height: 14, labels: { name: "jexl:btedFeatureLabel(feature)" }, mouseover: "jexl:btedPredictionTooltip(feature)" }, 160, "BATTER predictions with interval coordinates.");
+    addTrack("batter_prediction", "Predicted terminators", "prediction.gff3.gz", { color1: "jexl:btedStrandColor(feature)", color2: "jexl:btedStrandColor(feature)", height: 14, labels: { name: "jexl:btedFeatureLabel(feature)" }, mouseover: "jexl:btedPredictionTooltip(feature)" }, 160, "BATTER-predicted transcript 3′-end terminator regions with interval coordinates.");
     const about = tracks.at(-1).metadata.btedAbout;
-    about.kind = "prediction"; about.evidence = "Model prediction"; about.record_count = counts.tes_prediction;
+    about.kind = "prediction"; about.evidence = "Model prediction"; about.record_count = counts.tes_prediction; about.assay = "BATTER";
     tracks.at(-1).metadata.btedContigCounts = null;
     try {
       const file = "prediction.gff3.gz.tbi";
@@ -2175,9 +3021,9 @@ async function batterConfig(request, metadata) {
   }
   const sessionTracks = [{ id: "batter_sequence", type: "ReferenceSequenceTrack", configuration: reference.trackId, displays: [{ type: "LinearReferenceSequenceDisplay", configuration: reference.trackId + "-LinearReferenceSequenceDisplay", showTranslation: true, heightPreConfig: 120 }] },
     ...tracks.map(track => ({ id: track.trackId, type: "FeatureTrack", configuration: track.trackId, displays: [{ type: "LinearBasicDisplay", configuration: track.displays[0].displayId }] }))];
-  return { plugins: [{ name: "BTEDTrackPlugin", esmUrl: new URL(BTED_PLUGIN_PATH, request.url).href }],
-    assemblies: [{ name: id, sequence: reference }], tracks,
-    defaultSession: { name: "BTED genome · " + id, views: [{ id: "batter_view", type: "LinearGenomeView", bpPerPx: 1, offsetPx: start, displayedRegions: [{ refName: ref, start: 0, end: contigs.get(ref), assemblyName: id, reversed: false }], tracks: sessionTracks }] },
+  return { configuration: btedExperimentalTheme(), plugins: [{ name: "BTEDTrackPlugin", esmUrl: new URL(BTED_PLUGIN_PATH, request.url).href }],
+    assemblies: [{ name: id, displayName: displayId, sequence: reference }], tracks,
+    defaultSession: { name: "BTED genome · " + displayId, views: [{ id: "batter_view", type: "LinearGenomeView", bpPerPx: 1, offsetPx: start, displayedRegions: [{ refName: ref, start: 0, end: contigs.get(ref), assemblyName: id, reversed: false }], tracks: sessionTracks }] },
     metadata: { revision: metadata.revision } };
 }
 
@@ -2223,7 +3069,7 @@ async function batterApi(request, env, match, isolated = false) {
     for (const file of ["reference.fa.gz", "reference.fa.gz.fai", "reference.fa.gz.gzi"]) if (!metadata.browser_files[file]) throw new Error("reference_not_uploaded");
     if (env.BTED_ANNOTATION_REVISION) applyRecoveredAnnotation(metadata, await registeredAnnotationRecovery(request, env, catalogue.revision));
     if (match[2] === "config") {
-      let config = await batterConfig(request, metadata);
+      let config = await batterConfig(request, metadata, isolated && metadata.otu_id || id);
       const registry = await genomeBrowserRegistry(request, env);
       const path = registry.experimental?.[id];
       if (path && !isolated) {
@@ -2234,7 +3080,7 @@ async function batterApi(request, env, match, isolated = false) {
         config = combineGenomeTracks(config, await experimentalResponse.json(), verified, metadata);
         await applyConditionSignals(config, request, env, id);
       }
-      return json(config, 200, { "cache-control": "no-cache", "x-bted-metadata-source": env.BTED_METADATA_REVISION ? "d1" : "hf" });
+      return json(applyPrimaryEndpointClassification(config), 200, { "cache-control": "no-cache", "x-bted-metadata-source": env.BTED_METADATA_REVISION ? "d1" : "hf" });
     }
     if (match[2] !== "files") return json(metadata, 200, { "cache-control": "no-cache", "x-bted-metadata-source": env.BTED_METADATA_REVISION ? "d1" : "hf" });
     const file = decodePath(match[3]);
@@ -2247,23 +3093,7 @@ async function batterApi(request, env, match, isolated = false) {
       // Small registered files reuse the verified immutable cache used by config
       // generation. Large reference and annotation files still stream upstream.
       const bytes = new Uint8Array(await batterFileBytes(asset.url, asset));
-      let start = 0, end = bytes.length - 1;
-      if (range) {
-        const [left, right] = range.slice(6).split("-");
-        const first = left ? Number(left) : Number(right);
-        const last = right ? Number(right) : end;
-        if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) ||
-            (!left && first === 0) || (left && (first >= bytes.length || last < first))) {
-          return json({ error: "invalid_range" }, 416, { "content-range": `bytes */${bytes.length}` });
-        }
-        start = left ? first : Math.max(0, bytes.length - first);
-        end = left ? Math.min(last, end) : end;
-      }
-      upstream = new Response(request.method === "HEAD" ? null : bytes.subarray(start, end + 1), {
-        status: range ? 206 : 200,
-        headers: { "content-type": "application/octet-stream", "content-length": String(end - start + 1),
-          ...(range ? { "content-range": `bytes ${start}-${end}/${bytes.length}` } : {}) },
-      });
+      upstream = byteResponse(request, bytes, range);
     } else {
       upstream = await fetch(asset.url, { method: request.method, headers: range ? { range } : {} });
     }
@@ -2300,13 +3130,15 @@ function shiftUsageDay(day, offset) {
 }
 
 function usagePath(request) {
-  const path = new URL(request.url).pathname.replace(/\/$/, "") || "/";
-  if (path === "/" || path === "/index" || path === "/index.html") return "/";
-  if (path === "/genomes" || path === "/genomes.html") return "/genomes";
-  if (path === "/methodology" || path === "/methodology.html") return "/methodology";
-  const genome = /^\/genomes\/([A-Za-z0-9_.-]+)$/.exec(path);
-  const id = genome?.[1].replace(/\.html$/, "");
-  return id && !["batter", "genome"].includes(id) ? `/genomes/${id}` : null;
+  const path = new URL(request.url).pathname;
+  if (path === "/") return "/";
+  if (["/experimental", "/gtdb", "/gem", "/data-notes"].includes(path)) return path;
+  const detail = /^\/(experimental|gtdb|gem)\/([A-Za-z0-9_.-]+)$/.exec(path);
+  if (!detail) return null;
+  const [, collection, id] = detail;
+  if (id === "genome" || id.endsWith(".html")) return null;
+  if (collection === "gem" && !/^OTU-\d+$/.test(id)) return null;
+  return `/${collection}/${id}`;
 }
 
 function countableUsage(request, response) {
@@ -2357,11 +3189,13 @@ async function usageReport(env, url) {
   const from = days ? shiftUsageDay(endDay, -(days - 1)) : cutoff;
   if (!env.BTED_DB) return json({ error: "usage_unavailable" }, 503, { "cache-control": "no-store" });
   try {
+    // Apply the reporting grouping to existing and new records before ranking.
+    const country = "CASE WHEN country_code = 'TW' THEN 'CN' ELSE country_code END";
     const [countryRows, cityRows, pathRows, dayRows, boundary] = await env.BTED_DB.batch([
-      env.BTED_DB.prepare(`SELECT country_code, SUM(views) AS views FROM analytics_daily_geo
-        WHERE day BETWEEN ? AND ? GROUP BY country_code ORDER BY views DESC, country_code`).bind(from, endDay),
-      env.BTED_DB.prepare(`SELECT country_code, region, city, SUM(views) AS views FROM analytics_daily_geo
-        WHERE day BETWEEN ? AND ? AND city <> '' GROUP BY country_code, region, city
+      env.BTED_DB.prepare(`SELECT ${country} AS country_code, SUM(views) AS views FROM analytics_daily_geo
+        WHERE day BETWEEN ? AND ? GROUP BY 1 ORDER BY views DESC, country_code`).bind(from, endDay),
+      env.BTED_DB.prepare(`SELECT ${country} AS country_code, region, city, SUM(views) AS views FROM analytics_daily_geo
+        WHERE day BETWEEN ? AND ? AND city <> '' GROUP BY 1, 2, 3
         ORDER BY views DESC, country_code, region, city LIMIT 50`).bind(from, endDay),
       env.BTED_DB.prepare(`SELECT path, SUM(views) AS views FROM analytics_daily_path
         WHERE day BETWEEN ? AND ? GROUP BY path ORDER BY views DESC, path LIMIT 30`).bind(from, endDay),
@@ -2395,20 +3229,102 @@ async function purgeUsage(env, time) {
   ]);
 }
 
+const AI_BOT_UA = /\b(?:GPTBot|ChatGPT-User|OAI-SearchBot|ClaudeBot|Claude-Web|Claude-SearchBot|Claude-User|anthropic-ai|PerplexityBot|Perplexity-User|Google-Extended|GoogleOther|Google-CloudVertexBot|Bytespider|CCBot|Meta-ExternalAgent|Meta-ExternalFetcher|FacebookBot|Amazonbot|Applebot-Extended|Diffbot|cohere-ai|YouBot|DeepSeekBot|MistralAI-User|DuckAssistBot|img2dataset|Omgilibot|Timpibot)\b/i;
+const AUTOMATED_API_UA = /bot|crawl|spider|slurp|scrape|curl|wget|python-requests|python-urllib|aiohttp|httpx|axios|okhttp|java\/|go-http|libwww|node-fetch|undici|scrapy|headless|phantomjs|puppeteer|playwright|selenium|postman|insomnia|httpie/i;
+const ALLOWED_WEB_ORIGINS = new Set(["https://bted.xulab.science", "https://bted.1052596411.workers.dev"]);
+
+function isRetiredLegacyApi(pathname) {
+  return ["/api/stats", "/api/catalogue", "/api/sources", "/api/assemblies", "/api/endpoints"].includes(pathname)
+    || /^\/api\/(?:endpoints|assemblies)\/[^/]+$/.test(pathname);
+}
+
+function isDirectFileApi(pathname) {
+  return pathname.startsWith("/api/assets/")
+    || pathname.startsWith("/api/remote-data/")
+    || pathname === "/api/experimental-v05/files"
+    || /^\/api\/collections\/(?:gtdb|experimental|gem)\/[^/]+\/files\/[^/]+$/.test(pathname)
+    || /^\/api\/batter\/[^/]+\/files\/[^/]+$/.test(pathname)
+    || /^\/api\/assemblies\/GCF_\d+\.\d+\/metadata\.tsv$/.test(pathname);
+}
+
+function hasAllowedOriginHeader(request, url) {
+  const allowed = new Set([...ALLOWED_WEB_ORIGINS, url.origin]);
+  for (const headerName of ["origin", "referer"]) {
+    const value = request.headers.get(headerName);
+    if (!value) continue;
+    try {
+      if (allowed.has(new URL(value).origin)) return true;
+    } catch { /* ignore malformed Origin/Referer */ }
+  }
+  return false;
+}
+
+function blockAutomatedRequest(request, env = {}) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const ua = (request.headers.get("user-agent") || "").trim();
+  const robotsHeaders = { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" };
+  if (env.BTED_API_BROWSER_GUARD === "on" && path.startsWith("/api/") && path !== "/api/health") {
+    if (AI_BOT_UA.test(ua)) return json({ error: "automated_access_blocked" }, 403, robotsHeaders);
+    if (ua.length < 8 || AUTOMATED_API_UA.test(ua)) {
+      return json({ error: "automated_access_blocked" }, 403, robotsHeaders);
+    }
+    const secFetchSite = (request.headers.get("sec-fetch-site") || "").trim().toLowerCase();
+    const secFetchMode = (request.headers.get("sec-fetch-mode") || "").trim().toLowerCase();
+    if (secFetchSite && !["same-origin", "same-site", "none"].includes(secFetchSite)) {
+      return json({ error: "browser_origin_required" }, 403, robotsHeaders);
+    }
+    const sameOrigin = secFetchSite === "same-origin" || hasAllowedOriginHeader(request, url);
+    const directBrowserDownload = isDirectFileApi(path) && secFetchSite === "none" && secFetchMode === "navigate";
+    if (!sameOrigin && !directBrowserDownload) {
+      return json({ error: "browser_origin_required" }, 403, robotsHeaders);
+    }
+  }
+  return null;
+}
+
+function withRobotsHeader(url, response, env) {
+  if (env.BTED_API_BROWSER_GUARD === "off" && response.status !== 410) return response;
+  if (url.pathname === "/robots.txt" || response.headers.has("x-robots-tag")) return response;
+  const isNoIndexPath = url.pathname.startsWith("/api/")
+    || /^\/(?:gtdb|gem|experimental|genomes|jbrowse)(?:\/|$)/.test(url.pathname);
+  if (!isNoIndexPath) return response;
+  const headers = new Headers(response.headers);
+  headers.set("x-robots-tag", "noindex, nofollow");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+function publicCacheParameters(url) {
+  const path = url.pathname;
+  if (path === "/api/usage") return ["days"];
+  if (path === "/api/stats") return ["release_version"];
+  if (["/api/catalogue", "/api/assemblies"].includes(path)) return ["release_version", "page", "page_size", "assembly_accession", "species", "q"];
+  if (path === "/api/sources") return ["release_version", "page", "page_size", "source_id", "species", "assay_family", "release_status", "evidence_class", "assembly_accession", "q"];
+  if (path === "/api/endpoints") return ["release_version", "page", "page_size", "source_id", "assembly_accession", "contig_accession", "sample_id", "strand", "evidence_class", "position_min", "position_max", "gene_or_locus", "q", "sort", "order"];
+  if (/^\/api\/collections(?:\/[^/]+(?:\/[^/]+(?:\/(?:config|taxonomy))?)?)?$/.test(path)) return ["revision", "url"];
+  if (/^\/api\/experimental-v05\/assemblies(?:\/[^/]+(?:\/config)?)?$/.test(path)) return [];
+  if (/^\/jbrowse\/assemblies\/[^/]+\.config\.json$/.test(path)) return ["source_id"];
+  if (/^\/api\/(?:sources|assemblies|endpoints)\/[^/]+(?:\/(?:page-metadata|jbrowse-config))?$/.test(path)) return ["release_version", "source_id"];
+  return null;
+}
+
 async function cachedPublicApi(request, ctx, load, env = {}) {
   const url = new URL(request.url);
-  // Retired aggregate endpoints must bypass even previously cached responses.
+  // Retired aggregate and unused scan endpoints must bypass even previously cached responses.
   if (["/api/genome-directory", "/api/site-summary"].includes(url.pathname)) return json(
     { error: "endpoint_retired", collections: "/api/collections" }, 410, { "cache-control": "no-store" });
+  if (isRetiredLegacyApi(url.pathname)) return json(
+    { error: "endpoint_retired" }, 410, { "cache-control": "no-store" });
   const experimentalConfig = /^\/jbrowse\/assemblies\/GCF_\d+\.\d+\.config\.json$/.test(url.pathname);
   const directory = /^\/api\/collections\/(gtdb|experimental|gem)\/directory$/.test(url.pathname);
-  let directoryParams;
+  let directoryParams, directoryVersion;
   if (directory) { try { directoryParams = directoryQuery(url).query; } catch { return load(); } }
   const collectionDirectory = /^\/api\/collections\/(gtdb|experimental|gem)\/directory$/.exec(url.pathname);
   if (collectionDirectory) {
     try {
       const release = await collectionRelease(env, collectionDirectory[1], request, ctx);
       if (!release || directoryParams.v !== release.version) return json({ error: "directory_version_changed" }, 409, { "cache-control": "no-store" });
+      directoryVersion = directoryCacheVersion(release.version, JSON.parse(release.summary_json), collectionDirectory[1], env);
     } catch { return json({ error: "directory_unavailable" }, 503, { "cache-control": "no-store" }); }
   }
   const fixedMetadata = /^[0-9a-f]{40}$/.test(env.BTED_METADATA_REVISION || "") &&
@@ -2423,7 +3339,8 @@ async function cachedPublicApi(request, ctx, load, env = {}) {
   const liveStudies = /^\/api\/assemblies\/[^/]+\/page-metadata$/.test(url.pathname);
   const experimentalBatterConfig = /^\/api\/batter\/GCF_\d+\.\d+\/config$/.test(url.pathname);
   const collectionApi = /^\/api\/collections(?:\/(gtdb|experimental|gem)(?:\/[A-Za-z0-9_.-]+(?:\/(config|taxonomy))?)?)?$/.test(url.pathname);
-  const ttl = liveStudies || url.pathname === "/api/collections" || collectionDirectory?.[1] === "experimental" ? 60 : experimentalConfig || experimentalBatterConfig ? 300 : directory ? 604800 : collectionApi ? 300 : fixedMetadata ? (catalogue ? 604800 : 86400) : url.pathname === "/api/usage" ? 60
+  const extensionMetadata = /^\/api\/experimental-v05\/assemblies(?:\/[^/]+(?:\/config)?)?$/.test(url.pathname);
+  const ttl = extensionMetadata ? 60 : liveStudies || url.pathname === "/api/collections" || collectionDirectory?.[1] === "experimental" ? 60 : experimentalConfig || experimentalBatterConfig ? 300 : directory ? 604800 : collectionApi ? 300 : fixedMetadata ? (catalogue ? 604800 : 86400) : url.pathname === "/api/usage" ? 60
     : url.pathname === "/api/batter-catalogue" ? 300
     : /^\/api\/(stats|catalogue|sources|assemblies|endpoints)(\/[^/]+(\/jbrowse-config)?)?$/.test(url.pathname) ? 300 : 0;
   const cache = globalThis.caches?.default;
@@ -2431,12 +3348,21 @@ async function cachedPublicApi(request, ctx, load, env = {}) {
   const keyUrl = new URL(url);
   if (directory) {
     keyUrl.search = "";
+    if (directoryVersion !== directoryParams.v) keyUrl.searchParams.set("__directory_version", directoryVersion);
     for (const [key, value] of Object.entries(directoryParams)) if (value) keyUrl.searchParams.set(key, String(value));
   }
   if (fixedMetadata) keyUrl.search = "";
-  keyUrl.searchParams.set("__bted_cache", collectionApi ? `collections-v5-signal-count:${env.BTED_COLLECTION_REVISION}:${BTED_PLUGIN_PATH}` : directory ? `${collectionDirectory?.[1] === "experimental" ? "directory-v5-assays" : "directory-v3"}:${env.BTED_METADATA_REVISION}:${env.BTED_ANNOTATION_REVISION || "original"}` : catalogue
+  else if (!directory) {
+    const parameters = publicCacheParameters(url);
+    if (parameters) {
+      keyUrl.search = "";
+      for (const name of parameters) for (const value of url.searchParams.getAll(name)) keyUrl.searchParams.append(name, value);
+      if (url.pathname === "/api/usage" && !keyUrl.searchParams.has("days")) keyUrl.searchParams.set("days", "30");
+    }
+  }
+  keyUrl.searchParams.set("__bted_cache", collectionApi ? `collections-v5-signal-count:${env.BTED_COLLECTION_REVISION}:${BTED_PLUGIN_PATH}` : directory ? `${collectionDirectory?.[1] === "experimental" ? "directory-v6-methods" : "directory-v3"}:${env.BTED_METADATA_REVISION}:${env.BTED_ANNOTATION_REVISION || "original"}` : catalogue
     ? `catalogue-v1:${CURRENT_RELEASE_VERSION}:${env.BTED_METADATA_REVISION || "hf"}:${env.BTED_ANNOTATION_REVISION || "original"}`
-    : `public-api-20261031-shared-experimental:${CURRENT_RELEASE_VERSION}:${env.BTED_METADATA_REVISION || "hf"}:${env.BTED_ANNOTATION_REVISION || "original"}:${env.BTED_RUNTIME_FIELDS || "legacy"}:${BTED_PLUGIN_PATH}`);
+    : `public-api-20261031-shared-experimental:${CURRENT_RELEASE_VERSION}:${env.BTED_METADATA_REVISION || "hf"}:${env.BTED_ANNOTATION_REVISION || "original"}:${env.BTED_RUNTIME_FIELDS || "legacy"}:${BTED_PLUGIN_PATH}:${env.BTED_COLLECTION_REVISION || ""}:${env.BTED_REFERENCE_PROJECTIONS || "off"}`);
   keyUrl.searchParams.sort();
   const key = new Request(keyUrl);
   const cacheControl = `public, max-age=${pinnedCatalogue ? 31536000 : Math.min(ttl, 60)}, s-maxage=${ttl}${pinnedCatalogue ? ", immutable" : ""}`;
@@ -2465,7 +3391,15 @@ export default {
     ctx.waitUntil(purgeUsage(env, controller.scheduledTime));
   },
   async fetch(request, env, ctx) {
-    return cachedPublicApi(request, ctx, () => routeRequest(request, env, ctx), env);
+    const url = new URL(request.url);
+    const blocked = blockAutomatedRequest(request, env);
+    if (blocked) return blocked;
+    try { return withRobotsHeader(url, await cachedPublicApi(request, ctx, () => routeRequest(request, env, ctx), env), env); }
+    catch (error) {
+      if (!/D1_ERROR:.*exceeded D1's free tier daily row read limit/i.test(error?.message || "")) throw error;
+      return withRobotsHeader(url, json({error:"d1_read_limit_exceeded",message:"Database read allowance exhausted. Retry after the daily reset at 00:00 UTC."},
+        503, {"cache-control":"no-store"}), env);
+    }
   },
 };
 
@@ -2478,13 +3412,28 @@ async function routeRequest(request, env, ctx) {
       return json({ error: "d1_metadata_not_configured" }, 503, { "cache-control": "no-store" });
     }
     if (!["GET", "HEAD"].includes(request.method)) return json({ error: "method_not_allowed" }, 405, { allow: "GET, HEAD" });
+    if (env.BTED_CURATED_METADATA === "on" && ["/assets/experimental-metadata.tsv", "/assets/experimental-publications.tsv"].includes(url.pathname)) {
+      const body = publicMetadataTsv(await curatedExport(env, url.pathname.slice(8)), env);
+      return new Response(request.method === "HEAD" ? null : body, {headers: {
+        "content-type": "text/tab-separated-values; charset=utf-8", "cache-control": "public, max-age=60"
+      }});
+    }
     if (url.pathname.startsWith("/downloads/v0.2.0/")) return retiredReleaseResponse("v0.2.0");
     if (!url.pathname.startsWith("/api/")) {
-      if (["/genomes", "/genomes/", "/genomes.html"].includes(url.pathname)) {
-        url.pathname = "/gem.html";
-        return Response.redirect(url.href, 302);
+      if (["/assets/genome-directory.json", "/assets/home.js", "/llms.txt", "/api-guide.md"].includes(url.pathname)) {
+        return new Response("Retired asset", {
+          status: 410,
+          headers: { "cache-control": "public, max-age=3600", "x-robots-tag": "noindex, nofollow" },
+        });
       }
-      if (["/assets/genome-directory.json", "/assets/home.js"].includes(url.pathname)) return new Response("Retired asset", { status: 410 });
+      if (!url.pathname.startsWith("/jbrowse/")) {
+        if (url.pathname.endsWith(".html") || (url.pathname.length > 1 && url.pathname.endsWith("/"))) {
+          return new Response("Not found", { status: 404 });
+        }
+        if (/^\/(?:genomes|methodology|about|sources|catalog|browser|accession-range-demo|assemblies|records)(?:\/|$)/.test(url.pathname)) {
+          return new Response("Not found", { status: 404 });
+        }
+      }
       if (url.pathname === DATA_RELEASE_MANIFEST_PATH && env.BTED_D1_ONLY === "on") {
         try { return json(await fixedDataReleaseManifest(env, request), 200,
           { "cache-control": "public, max-age=60", "x-bted-metadata-source": "d1" }); }
@@ -2493,36 +3442,19 @@ async function routeRequest(request, env, ctx) {
       const experimentalConfig = /^\/jbrowse\/assemblies\/(GCF_\d+\.\d+)\.config\.json$/.exec(url.pathname);
       if (experimentalConfig) return experimentalBrowserConfig(request, env, experimentalConfig[1]);
       let assetRequest = request;
-      const collectionPage = /^\/(gtdb|gem|experimental)\/([A-Za-z0-9_.-]+)$/.exec(url.pathname.replace(/\.html$/, ""));
-      if (collectionPage && collectionPage[2] !== "genome") {
+      const collectionPage = /^\/(gtdb|gem|experimental)\/([A-Za-z0-9_.-]+)$/.exec(url.pathname);
+      if (collectionPage) {
+        const [, collection, rawId] = collectionPage;
+        if (rawId === "genome") return new Response("Not found", { status: 404 });
         try {
-          const release = await collectionRelease(env, collectionPage[1], request, ctx);
-          const exists = release && await env.BTED_DB.prepare("SELECT genome_id FROM hf_directory_genomes WHERE version=? AND genome_id=?").bind(JSON.parse(release.summary_json).storage_version || release.version, collectionPage[2]).first();
-          if (!exists && release && collectionPage[1] === "experimental") {
-            const version = JSON.parse(release.summary_json).reference_registry_version;
-            const registered = /^[0-9a-f]{24}$/.test(version || "") && await env.BTED_DB.prepare("SELECT genome_id FROM hf_directory_genomes WHERE version=? AND genome_id=?").bind(version, collectionPage[2]).first();
-            if (registered) {
-              const target = new URL(request.url); target.pathname = `/genomes/${collectionPage[2]}`;
-              return Response.redirect(target.href, 302);
-            }
-          }
+          const lookupId = collection === "gem" ? await resolveGemOtu(request, env, rawId) : rawId;
+          if (!lookupId) return new Response("Genome not found in this collection.", { status: 404 });
+          const release = await collectionRelease(env, collection, request, ctx);
+          const exists = release && await env.BTED_DB.prepare("SELECT genome_id FROM hf_directory_genomes WHERE version=? AND genome_id=?").bind(JSON.parse(release.summary_json).storage_version || release.version, lookupId).first();
           if (!exists) return new Response("Genome not found in this collection.", { status: 404 });
-          const target = new URL(request.url); target.pathname = `/${collectionPage[1]}/genome`;
+          const target = new URL(request.url); target.pathname = `/${collection}/genome`;
           assetRequest = new Request(target, request);
         } catch { return new Response("Collection temporarily unavailable.", { status: 503 }); }
-      }
-      const genomePage = /^\/genomes\/([A-Za-z0-9_.-]+)(?:\.html)?$/.exec(url.pathname);
-      if (genomePage && !["batter", "genome"].includes(genomePage[1])) {
-        const id = genomePage[1].replace(/\.html$/, "");
-        try {
-          const registry = await genomeBrowserRegistry(request, env);
-          if (!registry.experimental?.[id]) {
-            const available = env.BTED_METADATA_REVISION
-              ? ((await hfGenomeMetadata(env, id))?.catalogue_row || (await hfGenomeMetadata(env, id))?.catalogue_row_json)
-              : (await batterCatalogue(request, env)).genomes.has(id);
-            if (available) assetRequest = new Request(new URL("/genomes/genome", request.url), request);
-          }
-        } catch { /* Existing static experimental pages remain available. */ }
       }
       const response = await staticAsset(assetRequest, env);
       if (env.BTED_ANALYTICS === "on" && env.BTED_DB && ctx && countableUsage(request, response)) {
@@ -2539,6 +3471,7 @@ async function routeRequest(request, env, ctx) {
     if (url.pathname === "/api/batter-catalogue") return batterCatalogueResponse(request, env);
     const batterMatch = url.pathname.match(/^\/api\/batter\/([^/]+)(?:\/(config|files)(?:\/([^/]+))?)?$/);
     if (batterMatch) return batterApi(request, env, batterMatch);
+    if (isRetiredLegacyApi(url.pathname)) return json({ error: "endpoint_retired" }, 410, { "cache-control": "no-store" });
     const requestedRelease = url.searchParams.get("release_version");
     if (requestedRelease === "v0.2.0") {
       return retiredReleaseResponse(requestedRelease);
@@ -2563,6 +3496,8 @@ async function routeRequest(request, env, ctx) {
       try {
         const data = await experimentalPageMetadata(env, selected.release, pageMetadataMatch[1], request);
         if (!data) return json({ error: "assembly_not_found" }, 404);
+        const metadataFile = data.downloads.find(file => file.path === `${pageMetadataMatch[1]}/metadata.tsv`);
+        if (metadataFile) metadataFile.bytes = new TextEncoder().encode(experimentalMetadataTsv(data)).length;
         return pageMetadataMatch[2] === "page-metadata"
           ? json(data, 200, { "x-bted-metadata-source": "d1" })
           : new Response(request.method === "HEAD" ? null : experimentalMetadataTsv(data), { headers: {
@@ -2572,8 +3507,8 @@ async function routeRequest(request, env, ctx) {
         return json({ error: "experimental_metadata_unavailable" }, 503, { "cache-control": "no-store" });
       }
     }
-    if (url.pathname === "/api/stats") return stats(env, selected.release);
-    if (url.pathname === "/api/catalogue") return catalogue(env, selected.release, url);
+    if (url.pathname === "/api/stats") return stats(env, selected.release, request);
+    if (url.pathname === "/api/catalogue") return catalogue(env, selected.release, url, request);
     if (url.pathname === "/api/sources") return sourcesList(request, env, selected.release, url);
     if (url.pathname === "/api/assemblies") return assembliesList(env, selected.release, url);
     if (url.pathname === "/api/endpoints") return endpointsList(env, selected.release, url);

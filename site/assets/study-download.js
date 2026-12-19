@@ -98,7 +98,7 @@
       download.click();
       download.remove();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
-      if (packageStatus) packageStatus.textContent = `Study files ready: ${files.length} GFF3 and TSV files.`;
+      if (packageStatus) packageStatus.textContent = `Study files ready: ${files.length} files.`;
     } catch (error) {
       if (packageStatus) packageStatus.textContent = "Study download failed. Check your connection and retry.";
       console.error(error);

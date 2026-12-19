@@ -29,11 +29,14 @@ See the [retirement record](changes/2026-10-29-retire-directory-sorts/README.md)
 | `bted_collections` | Active directory and default taxonomy per collection |
 | `bted_taxonomy_records` | Classification, matching status and source evidence |
 | `gtdb_genome_assets` | GTDB per-genome file revisions and groups |
+| `gtdb_genome_annotations` | Independently pinned, reference-validated GTDB R207 CDS annotations; migration 0015 |
 | `bted_experimental_v05_assemblies`, `bted_experimental_v05_sources`, `bted_experimental_v05_files` | Approved v0.5.0 assemblies, unchanged evidence labels and pinned scientific files |
+| `bted_reference_projections` | Source/target coordinate-view descriptors and registered projected track links; migration 0016. Original assemblies, sources and collection totals remain unchanged |
 
 Usage counts have [separate aggregate tables](../docs/USAGE_ANALYTICS.md).
 
-The current experimental directory has 29 assemblies and 39,896 records. Its
+The current experimental directory has 30 assemblies and 49,837 source records,
+covering 26 publications and 27 NCBI species-level TaxIDs. Its
 logical version is `202610310000000000000005`, with directory/taxonomy storage
 `202610220000000000000006`. Preserve that storage and the reference registry
 while they are online dependencies. New v0.5.0 evidence is registered separately;
@@ -46,6 +49,14 @@ activating the D1 collection does not require a per-genome page or code change.
 Migration `0013` documents the installed extension schema; do not replay the
 release SQL or all migrations as a deployment step.
 
+Migration `0015` provides independent GTDB annotation revisions without changing
+reference or BATTER prediction pins. Each registration records the GFF3/TBI
+paths, CDS count, byte sizes and reference-validation evidence. Validation is
+either nucleotide-exact or differs only by Prodigal's documented conversion of
+IUPAC ambiguity to `N`. These are published CDS predictions, not functional gene
+annotations. A verified file registration may be staged while the directory
+still says `Missing`; it becomes visible only when that row is enabled.
+
 Migration `0014` adds prediction count, storage run, immutable file revision, reference-asset digest and per-contig counts to the extension assemblies. Both experimental branches use the established prediction-track builder. Bind `prediction_reference_sha256` to the exact registered FASTA asset consumed by that branch (BGZF FASTA for the extension; uncompressed FASTA for retained registrations). Keep uncompressed sequence provenance separately. Ordinary prediction refreshes update these fields, the BED/GFF3/TBI registrations and the active directory counts; no Worker redeploy is needed.
 
 ## Reviewed corrections
@@ -53,6 +64,8 @@ Migration `0014` adds prediction count, storage run, immutable file revision, re
 | Directory | Transition | Change |
 |---|---|---|
 | `changes/2026-10-22-taxonomy/` | Experimental v2 → v4 | Separate taxonomy systems; default to NCBI |
+| `changes/2026-12-03-experimental-coverage/` | Current experimental summary | Add verified publication/species coverage without changing existing versions or counts |
+| `changes/2026-12-05-gtdb-taxonomy/` | GTDB logical directory `202612050000000000000001` | Complete seven-rank taxonomy and targeted search for the 1,860 recovered assemblies, retaining physical storage and scientific files |
 | `changes/2026-10-22-predictions/` | v4 → v5 | Restore registered predictions |
 | `changes/2026-10-22-experimental-membership/` | v5 → v6 | Include only the 20 references with published experimental endpoints |
 | `changes/2026-10-23-display-copy/` | Existing directories unchanged | GEM name and R98 display label; remove Cascino exclusion-status text from source cards |

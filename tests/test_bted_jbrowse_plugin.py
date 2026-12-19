@@ -27,21 +27,68 @@ const pluginManager = {
     if(name==='react')return {createElement(tag, props, ...children){return {tag:typeof tag==='string'?tag:'component',props,children};}};
     if(name==='@jbrowse/core/pluggableElementTypes')return {GlyphType:class {constructor(settings){Object.assign(this,settings);}}};
     if(name==='@jbrowse/core/configuration')return {readConfObject(config){return config;},getConf(config,key){return config[key];},ConfigurationSchema(){return {};}};
-    if(name==='@jbrowse/core/util')return {getContainingTrack(display){return display.track || {};}};
+    if(name==='@jbrowse/core/util')return {getContainingTrack(display){return display.track || {};},getContainingView(display){return display.view;}};
     if(name==='@jbrowse/core/ui')return {Dialog(){return null;}};
+    if(name==='@mui/material/styles')return {useTheme(){return {palette:{primary:{main:'#1E4E79'},text:{primary:'#0F172A'}}};}};
     if(name==='@jbrowse/core/pluggableElementTypes/renderers/FeatureRendererType')return {default:FeatureRendererType};
     throw Error(name);
   },
   addToExtensionPoint(name, callback){if(name==='Core-replaceAbout')replaceAbout=callback;if(name==='Core-extendPluggableElement')extendElement=callback;},
   addRendererType(factory){mirroredRenderer=factory(this);},
+  addAdapterType() {},
   addGlyphType(factory){factory(this);},
 };
 const plugin = new mod.default();
 plugin.install(pluginManager);
 plugin.configure(pluginManager);
+const alertHeights=[48,96];
+const messageTrack={style:{minHeight:''},scrollTop:0,getBoundingClientRect:()=>({top:0}),querySelectorAll:()=>alertHeights.map(height=>({getBoundingClientRect:()=>({bottom:height})}))};
+const messageRoot={querySelectorAll:()=>[messageTrack]};
+mod.fitTrackMessages(messageRoot);
+if(messageTrack.style.minHeight!=='100px')throw Error('Wrapped track messages were clipped');
+alertHeights.splice(1);mod.fitTrackMessages(messageRoot);
+if(messageTrack.style.minHeight!=='52px')throw Error('Short messages did not shrink');
+alertHeights.length=0;mod.fitTrackMessages(messageRoot);
+if(messageTrack.style.minHeight!=='')throw Error('Finished messages left a height override');
+// Compact embedded features follow native layout; user-selected heights win.
+window.parent={};window.location.search='?bted_bridge=test';
+let sequenceExtension;
+const sequenceDisplay={rowHeight:15,showForwardActual:true,showReverseActual:true,showTranslationActual:true,view:{bpPerPx:1.2}};
+extendElement({name:'LinearReferenceSequenceDisplay',stateModel:{extend(fn){sequenceExtension=fn(sequenceDisplay);return this;}}});
+sequenceExtension.actions.afterAttach();
+if(sequenceExtension.views.sequenceHeight!==72)throw Error('Sequence track retains unused base rows');
+sequenceDisplay.view.bpPerPx=0.1;
+if(sequenceExtension.views.sequenceHeight!==96)throw Error('Zoomed sequence letters lost their rows');
+let compactViews, compactActions;
+const compactDisplay={track:{configuration:{metadata:{btedAbout:{kind:'endpoint'}}}},
+  view:{visibleRegions:[{refName:'chr1',start:100,end:200}]},
+  blockState:new Map(),configuration:{height:140},height:140,trackMenuItems(){return [];}};
+const layoutBlock=(bottom,start=120,end=121)=>({layout:{getRectangles:()=>new Map([['feature',[0,0,10,bottom,{refName:'chr1',featureStartBp:start,featureEndBp:end}]]])}});
+compactDisplay.blockState.set('a',layoutBlock(42));
+extendElement({name:'LinearBasicDisplay',stateModel:{extend(fn){const extension=fn(compactDisplay);compactViews=extension.views;compactActions=extension.actions;return this;}}});
+if(compactViews.height!==50)throw Error('Sparse feature track did not fit its content');
+compactDisplay.blockState.set('a',layoutBlock(400));
+if(compactViews.height!==408)throw Error('Visible feature stack was clipped');
+compactDisplay.blockState.set('a',layoutBlock(400,201,202));
+if(compactViews.height!==40)throw Error('Offscreen features left an empty track tall');
+compactDisplay.blockState.set('a',layoutBlock(400));
+compactDisplay.heightPreConfig=250;
+if(compactViews.height!==250)throw Error('Manual track height was overwritten');
+compactDisplay.heightPreConfig=140;compactActions.afterAttach();
+if(compactDisplay.heightPreConfig!==undefined)throw Error('Reopened track kept the native fixed default');
+compactDisplay.heightPreConfig=130;compactActions.afterAttach();
+if(compactDisplay.heightPreConfig!==130)throw Error('Custom saved track height was overwritten');
+delete compactDisplay.heightPreConfig;compactDisplay.track.configuration.metadata={};
+if(compactViews.height!==140)throw Error('Unrelated track height was changed');
+window.location.search='';
 let displayViews;
 const signalDisplay={track:{metadata:{btedMirroredSignal:true}},autoscale:'global',trackMenuItems(){return [{label:'Score',subMenu:[{label:'Autoscale type',subMenu:[{label:'Global'},{label:'Local'}]}]}];}};
 extendElement({name:'MultiLinearWiggleDisplay',stateModel:{extend(fn){displayViews=fn(signalDisplay).views;return this;}}});
+window.location.search='?bted_bridge=test';
+if(displayViews.height!==100)throw Error('Embedded signal is not compact');
+signalDisplay.heightPreConfig=220;
+if(displayViews.height!==220)throw Error('Signal manual height was overwritten');
+window.location.search='';
 if(displayViews.autoscaleType!=='local')throw Error('Saved global setting overrode current-window scaling');
 const scaleMenu=displayViews.trackMenuItems()[0].subMenu[0];
 if(scaleMenu.subMenu.length!==1 || scaleMenu.subMenu[0].label!=='Visible window')throw Error('Global scale menu remains exposed');
@@ -53,16 +100,36 @@ const component=replaceAbout(original,{config:{metadata:{btedAbout:about}}});
 const tree=component({config:{metadata:{btedAbout:about}}});
 const dialogTitle={textContent:'BATTER_S1_007 · PMID 31555254 · endpoint records'};
 tree.props.ref({closest(){return {querySelector(){return dialogTitle;}};}});
-if(dialogTitle.textContent!=='PMID 31555254 · endpoint records')throw Error('About title exposes internal source ID');
+if(dialogTitle.textContent!=='Experimental transcript 3′ ends')throw Error('About title repeats source metadata');
 tree.props.ref(null);
 const text=JSON.stringify(tree);
-const augmented={kind:'augmentation',title:'Augmented regions',assembly:'GCF_TEST',record_count:6,
+const augmented={kind:'augmentation',title:'Putative terminators',assembly:'GCF_TEST',record_count:6,
   evidence:'OTU-derived regions and Rfam-derived regions',doi_url:'https://doi.org/10.1186/s40168-026-02454-1'};
 const augmentedComponent=replaceAbout(original,{config:{metadata:{btedAbout:augmented}}});
 const augmentedText=JSON.stringify(augmentedComponent({config:{metadata:{btedAbout:augmented}}}));
-if(!augmentedText.includes('Augmented regions') || !augmentedText.includes(augmented.evidence)
+if(!augmentedText.includes('6 putative terminators') || !augmentedText.includes(augmented.evidence)
   || !augmentedText.includes('Method reference') || !augmentedText.includes(augmented.doi_url)
-  || augmentedText.includes('Training regions') || augmentedText.includes('"Study"'))throw Error('Augmented-region source/copy contract failed');
+  || augmentedText.includes('Training regions') || augmentedText.includes('"Study"'))throw Error('Putative-terminator source/copy contract failed');
+const renderAbout = (about, extra={}) => {
+  const config={metadata:{btedAbout:about,...extra}};
+  return replaceAbout(original,{config})({config});
+};
+const visibleText = node => !node || node.tag==='style' ? '' : typeof node==='string' ? node
+  : Array.isArray(node) ? node.map(visibleText).join(' ') : (node.children||[]).map(visibleText).join(' ');
+const sequence = visibleText(renderAbout({kind:'sequence',assembly:'GCA_000007325.1',evidence:'NCBI',bases:2100000,contigs:1}));
+if(!sequence.includes('2,100,000 bp') || /adapter|trackId|CONFIGURATION|path\/to/.test(sequence))throw Error('Reference sequence exposes native configuration');
+const annotation = visibleText(renderAbout({kind:'reference',assembly:'GCA_000166735.2',annotation_source:'GTDB R207',annotation_type:'CDS predictions',count_unit:'CDS',record_count:3414}));
+if(!annotation.includes('GTDB R207') || !annotation.includes('3,414 CDS'))throw Error('Annotation About lost its source or count');
+const projection=visibleText(renderAbout({...about,assembly:'GCF_000005845.2'},{original_assembly:'GCF_000005845.1'}));
+if(!projection.includes('Coordinates mapped from GCF_000005845.1 to GCF_000005845.2.'))throw Error('Projected coordinate origin missing');
+const signalAbout=visibleText(renderAbout({...about,kind:'signal',record_count:'',sample_id:'GSM123',raw_data_accessions:'GSM123, GSE456, GSE456'},{signal_values:'Source BigWig values'}));
+if(/GSM123|GSE456|Raw data/.test(signalAbout) || !signalAbout.includes('Source BigWig values'))throw Error('Signal identifiers exposed or units lost');
+const predictionAbout={kind:'prediction',title:'Predicted terminators',assay:'BATTER-TPE',record_count:0};
+const predicted=visibleText(renderAbout(predictionAbout));
+if(!predicted.includes('0 predicted terminators') || !predicted.includes('BATTER') || /BATTER-TPE|Publication details|Study/.test(predicted))throw Error('Prediction About uses an internal method label or loses zero');
+if(predictionAbout.assay!=='BATTER-TPE')throw Error('Prediction display changed source metadata');
+if(text.includes('Whole track, both strands'))throw Error('Repeated count-scope explanation remains in About');
+if(tree.children.flat(Infinity).filter(n=>n?.tag==='details').some(n=>n.props.open))throw Error('Publication details must start collapsed');
 const region=mod.visibleGff3('##gff-version 3\nchr1\tS1\tterminator_endpoint\t10\t10\t.\t+\t.\tID=A%3B1\nchr1\tS1\tterminator_endpoint\t20\t20\t.\t-\t.\tID=B\nchr2\tS1\tterminator_endpoint\t10\t10\t.\t+\t.\tID=C\n',{ref:'chr1',start:9,end:10});
 const shareView={width:100,bpPerPx:2,displayedRegions:[{refName:'chr1'}],pxToBp(px){return {refName:'chr1',coord:1000+Math.round(px*2),reversed:true,oob:false};},tracks:[{configuration:'track_A',displays:[{height:44}]}]};
 const share=mod.sharedView(shareView,new Set(['track_A']));
@@ -117,12 +184,59 @@ process.stdout.write(JSON.stringify({colors:['+', '-', '?', 1, -1].map(x=>colorF
 
 
 class BtedJBrowsePluginTests(unittest.TestCase):
+    def test_new_pinned_study_paths_omit_referrer_without_legacy_fallback(self) -> None:
+        script = r'''
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+globalThis.location={origin:'https://bted.example',href:'blob:https://bted.example/adapter'};
+const calls=[];
+globalThis.fetch=async(input,init={})=>{const r=new Request(input,init);r.signal.throwIfAborted();calls.push(r);return new Response('data');};
+const mod=await import('data:text/javascript,'+encodeURIComponent(fs.readFileSync(process.argv[1],'utf8')));
+const url='https://huggingface.co/datasets/liurulong/terminator/resolve/'+'a'.repeat(40)+'/v0.5.0/genomes/experimental-only/GCF_000009045.1/studies/DOI_10_1038_s41564_022_01240_7/sources/BTED_TERM_36192538/endpoints.gff3';
+await mod.fetchBtedAsset(new Request(url,{headers:{Range:'bytes=0-63'},cache:'no-store'}));
+assert.equal(calls.length,1);assert.equal(calls[0].referrerPolicy,'no-referrer');assert.equal(calls[0].credentials,'omit');
+assert.equal(calls[0].headers.get('Range'),'bytes=0-63');assert.equal(calls[0].cache,'no-store');
+const abort=new AbortController();abort.abort();await assert.rejects(mod.fetchBtedAsset(url,{signal:abort.signal}),{name:'AbortError'});
+await mod.fetchBtedAsset(url.replace('a'.repeat(40),'main'));assert.equal(calls.at(-1).referrerPolicy,'');
+await mod.fetchBtedAsset('https://example.org/data');assert.equal(calls.at(-1).referrerPolicy,'');
+await mod.fetchBtedAsset(url,{method:'POST'});assert.equal(calls.at(-1).referrerPolicy,'');
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script, str(PLUGIN)], cwd=ROOT,
+                                capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr[:2000])
+
+    def test_worker_dom_polyfill_never_starts_track_header_timers(self) -> None:
+        script = r'''
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+// Match the pinned JBrowse src/workerPolyfill.js: window and document exist,
+// but window is not a browser Window and has no setInterval.
+globalThis.window = { addEventListener() {}, location:{search:'',origin:'https://bted.test'}, navigator:{} };
+globalThis.document = { createTextNode(){},addEventListener(){},querySelector(){return {appendChild(){}};},
+  documentElement:{},querySelectorAll:()=>[],createElement(){return {style:{},setAttribute(){},removeAttribute(){},appendChild(){}};} };
+let adapters=0,extensions=0;
+const mod=await import('data:text/javascript,'+encodeURIComponent(fs.readFileSync(process.argv[1],'utf8')));
+const pm={jexl:{addFunction(){}},addToExtensionPoint(){extensions++;},addRendererType(){},addGlyphType(){},addAdapterType(){adapters++;},
+ jbrequire(name){
+  if(name==='react')return {createElement(){}};
+  if(name==='@jbrowse/core/configuration')return {readConfObject:x=>x,getConf:(x,k)=>x[k]};
+  if(name.endsWith('/FeatureRendererType'))return {default:class{}};
+  return {};
+ }};
+assert.doesNotThrow(()=>new mod.default().install(pm));
+assert.equal(adapters,1,'The primary endpoint adapter must still register in rendering workers');
+assert(extensions>0,'Worker renderer hooks must still install');
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script, str(PLUGIN)], cwd=ROOT,
+                                capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr[:2000])
+
     def test_track_buttons_use_native_actions_and_check_bridge_sender(self) -> None:
         script = r'''
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const actions = [], replies = [];
-let listener, ready;
+let listener, heightReaction, renderedHeight = 758; const ready = [];
 const current = { type: 'LinearGenomeView', id: 'view1', width: 100, assemblyNames: ['A'],
   setTrackLabels() {}, activateTrackSelector() { actions.push('select'); } };
 const session = { views: [current], assemblies: [{ name: 'A', sequence: { trackId: 'reference' } }],
@@ -130,13 +244,14 @@ const session = { views: [current], assemblies: [{ name: 'A', sequence: { trackI
   showWidget(widget) { actions.push(widget.type); },
   getTracksById() { return { reference: { trackId: 'reference' }, ...Object.fromEntries(Array.from({ length: 6 }, (_, i) => [i, { assemblyNames: ['A'] }])) }; } };
 globalThis.window = { location: { search: '?bted_bridge=unit', origin: 'https://bted.example' },
+  scrollY:0, ResizeObserver:class { constructor(update){heightReaction=update;} observe(){} disconnect(){} },
   parent: { postMessage(message) { replies.push(message); } },
   addEventListener(type, fn) { if (type === 'message') listener = fn; },
-  setInterval(fn) { ready = fn; return 1; }, clearInterval() {} };
-globalThis.document = { createElement: () => ({}), head: { append() {} } };
+  setInterval(fn) { ready.push(fn); return ready.length; }, clearInterval() {} };
+globalThis.document = { createElement: () => ({}), head: { append() {} }, querySelectorAll:selector=>selector.includes('view-container')?[{getBoundingClientRect:()=>({bottom:renderedHeight})}]:[] };
 const mod = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(process.argv[1], 'utf8')));
 const pm = { rootModel: { session, jbrowse: { tracks: [], assemblies: [] } },
-  jexl: { addFunction() {} }, addToExtensionPoint() {}, addRendererType() {}, addGlyphType() {},
+  jexl: { addFunction() {} }, addToExtensionPoint() {}, addRendererType() {}, addGlyphType() {}, addAdapterType() {},
   jbrequire(name) {
     if (name === 'react') return { createElement() {} };
     if (name === '@jbrowse/core/configuration') return { readConfObject: x => x, getConf: (x, k) => x[k] };
@@ -145,8 +260,13 @@ const pm = { rootModel: { session, jbrowse: { tracks: [], assemblies: [] } },
   } };
 new mod.default().install(pm);
 current.tracks = [{ displays: [{height:120}] }, { displays: [{height:180}] }, { displays: [{height:180}] }];
-ready(); assert.equal(replies.at(-1).trackCount, 7);
+ready.forEach(fn => fn()); assert.equal(replies.at(-1).trackCount, 7);
 assert.equal(replies.at(-1).frameHeight, 758);
+current.tracks.pop(); renderedHeight = 552; heightReaction();
+assert.equal(replies.at(-1).type, 'resize'); assert.equal(replies.at(-1).frameHeight, 552);
+current.tracks[0].displays[0].height = 220; renderedHeight = 652; heightReaction();
+assert.equal(replies.at(-1).frameHeight, 652);
+renderedHeight = 80; heightReaction(); assert.equal(replies.at(-1).frameHeight,300);
 const message = type => ({ origin: 'https://bted.example', source: window.parent,
   data: { channel: 'bted-browser-v1', nonce: 'unit', id: '1', type } });
 await listener({ ...message('add-user-track'), origin: 'https://other.example' });
@@ -220,7 +340,7 @@ const react = { createElement: (component, props, ...children) => ({ component, 
 const ThemeProvider = () => null;
 const FeatureDetails = () => null;
 const pm = {
-  jexl: { addFunction() {} }, addRendererType() {}, addGlyphType() {},
+  jexl: { addFunction() {} }, addRendererType() {}, addGlyphType() {}, addAdapterType() {},
   addToExtensionPoint(name, callback) { if (name === 'Core-replaceWidget') replaceWidget = callback; },
   jbrequire(name) {
     if (name === 'react') return react;
@@ -246,7 +366,7 @@ const endpoint = Object.freeze({ uniqueId: 'original-feature', refName: 'CP00912
   signal_or_score: '-1.372769946', author_category: 'P', original_row_reference: 'path:row=2',
   associated_gene_or_locus: 'SLIV_00320', published_reference_accession: 'CP009124.1' });
 const endpointModel = { ...model, featureData: endpoint,
-  track: { configuration: { name: 'PMID 31555254 · 3′ ends', metadata: { btedAbout: { kind: 'endpoint' } } } } };
+  track: { configuration: { name: 'PMID 31555254 · transcript 3′ ends', metadata: { btedAbout: { kind: 'endpoint' } } } } };
 const endpointProps = { ...props, model: endpointModel };
 const Endpoint = replaceWidget(Original, endpointProps);
 assert.equal(replaceWidget(Original, endpointProps), Endpoint);
@@ -260,10 +380,10 @@ assert.equal(endpointModel.featureData, endpoint);
 assert.equal(endpoint.signal_or_score, '-1.372769946');
 const prediction = { ...endpoint, type: 'predicted_terminator_region', end: 67410,
   source_bed_id: 'internal-32', score: 0.97, estimated_false_positives_per_kb: 0 };
-const predictionDetails = mod.scientificFeatureDetails(prediction, 'prediction', 'Predicted regions');
+const predictionDetails = mod.scientificFeatureDetails(prediction, 'prediction', 'Predicted terminators');
 assert.equal(predictionDetails['Prediction score'], 0.97);
 assert.equal(predictionDetails['Estimated false positives per kb'], 0);
-assert.equal(predictionDetails.type, 'Predicted terminator region');
+assert.equal(predictionDetails.type, 'Predicted terminator');
 for (const kind of ['endpoint', 'prediction', 'augmentation']) {
   const fields = mod.scientificFeatureDetails(prediction, kind, 'Study');
   for (const key of ['id','source','source_bed_id','author_category','signal_or_score','original_row_reference']) assert.ok(!(key in fields));
@@ -289,21 +409,42 @@ assert.equal(geneDetails['Gene product'], cds.product);
 assert.equal(geneDetails['Locus tag'], 'b0002');
 assert.equal(geneDetails['Protein accession'], 'NP_414543.1');
 assert.equal(geneDetails.subfeatures[0].phase, 0);
+const genePanel = children => {
+  const panelModel = { ...model, maxDepth: 5, featureData: { ...gene, subfeatures: children },
+    track: { configuration: { name: 'Annotation', metadata: { btedAbout: { kind: 'reference' } } } } };
+  return Endpoint({ ...props, model: panelModel }).children[0].props;
+};
+assert.equal(genePanel([cds]).depth, 5);
+assert.equal(genePanel([cds]).feature.subfeatures[0].type, 'CDS');
+assert.equal(genePanel([{ ...cds, start: cds.start + 3 }]).depth, 1);
+assert.equal(genePanel([{ ...cds, strand: -1 }]).depth, 1);
+assert.equal(genePanel([{ ...cds, partial: true }]).depth, 1);
+assert.equal(genePanel([cds, { ...cds, uniqueId: 'cds-2' }]).depth, 1);
 assert.equal(geneDetails.subfeatures[0].transl_table, '11');
 assert.equal(geneDetails.subfeatures[0].type, 'CDS');
 assert.deepEqual(geneDetails.subfeatures[0].__jbrowsefmt, { name: null, type: null, phase: null, transl_table: null });
 for (const f of [geneDetails, ...geneDetails.subfeatures]) for (const key of ['id','parent','source','gbkey','inference']) assert.ok(!(key in f));
 assert.equal(cds.id, 'cds-NP_414543.1');
-assert.equal(mod.annotationFeatureLabel({ get: key => cds[key] }), 'thrA');
+assert.equal(mod.annotationFeatureLabel({ get: key => cds[key] }), cds.id);
+const pyrR = Object.freeze({ name: 'pyrR', id: 'gene-BSU_15470', locus_tag: 'BSU_15470', product: 'transcriptional regulator' });
+assert.equal(mod.annotationFeatureLabel({ get: key => pyrR[key] }), 'pyrR');
+assert.equal(mod.annotationFeatureLabel({ get: key => ({ ...pyrR, gene: 'other' })[key] }), 'pyrR');
+assert.equal(mod.annotationFeatureLabel({ get: key => ({ ...pyrR, name: '' })[key] }), pyrR.id);
+assert.equal(mod.annotationFeatureLabel({ get: () => undefined }), undefined);
+assert.equal(mod.annotationFeatureTooltip({ get: key => pyrR[key] }), 'pyrR · BSU_15470 · transcriptional regulator');
+assert.equal(mod.annotationFeatureTooltip({ get: key => ({ name: 'BSU_15470', locus_tag: 'BSU_15470' })[key] }), 'BSU_15470');
+const pyrRDetails = mod.scientificFeatureDetails(pyrR, 'reference');
+assert.equal(pyrRDetails.name, 'pyrR');
+assert.equal(pyrRDetails['Locus tag'], 'BSU_15470');
 const augmentation = { ...endpoint, end: 67410, associated_gene_or_locus: 'NA', type: 'augmented_terminator_span', otu_id: 'OTU-19282',
   reference_validation: 'exact_sequence', source_header: 'internal source header', source_file: 'internal.tsv' };
 const augmentationDetails = mod.scientificFeatureDetails(augmentation, 'augmentation');
 assert.deepEqual(augmentationDetails, { uniqueId: 'original-feature', refName: 'CP009124.1', start: 67367, end: 67410,
-  strand: -1, type: 'OTU-derived terminator region',
+  strand: -1, type: 'Putative terminator (OTU-derived)',
   'Reference match': 'Exact sequence match', __jbrowsefmt: { type: null } });
 assert.ok(!('source_header' in augmentationDetails));
 const rfamDetails = mod.scientificFeatureDetails({ ...augmentation, type:'rfam_training_span', rfam_source:'RF01051-c-di-GMP-I' }, 'augmentation');
-assert.equal(rfamDetails.type, 'Rfam-derived region');
+assert.equal(rfamDetails.type, 'Putative terminator (Rfam-derived)');
 assert.equal(rfamDetails['Rfam accession'], 'RF01051');
 assert.equal(rfamDetails['Rfam family'], 'c-di-GMP-I');
 assert.ok(!('rfam_source' in rfamDetails));
@@ -313,7 +454,7 @@ const prodigalDetails = mod.scientificFeatureDetails(prodigal, 'reference');
 assert.ok(!('name' in prodigalDetails));
 assert.ok(!('rbs_motif' in prodigalDetails));
 assert.equal(prodigalDetails['Annotation status'],'Partial');
-assert.equal(mod.annotationFeatureLabel({get:key=>prodigal[key]}),'CDS · contig1:2–163');
+assert.equal(mod.annotationFeatureLabel({get:key=>prodigal[key]}),'contig1_1');
 
 window.location.search = '?bted_bridge=test';
 window.parent = { document: { querySelector: () => null } };
@@ -550,7 +691,7 @@ assert.equal((await mod.fetchBtedAsset(url)).status, 200); // Storage failures r
             ("#0f766e", 20, 14), ("#be123c", 20, 91), ("#0f766e", 20, 52), ("#be123c", 79, 91),
         ])
         self.assertTrue(data["keepsOriginal"])
-        for required in ("Study", "Example paper", "Test Journal"):
+        for required in ("Publication details", "Example paper", "Test Journal", "17 transcript 3′ ends"):
             self.assertIn(required, data["content"])
         self.assertNotIn("Endpoint evidence", data["content"])
         self.assertNotIn('"Source"', data["content"])

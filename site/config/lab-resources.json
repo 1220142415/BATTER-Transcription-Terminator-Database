@@ -1,0 +1,26 @@
+{
+  "lab": {
+    "name": "Xu Lab",
+    "url": "https://www.xulab.science/",
+    "description": "We develop computational and experimental tools to understand how microbial communities assemble, adapt, and shape their environments and hosts.",
+    "keywords": ["Microbiology", "Microbiomes", "Computational biology"],
+    "email": "",
+    "issues_url": "https://github.com/1220142415/BATTER-Transcription-Terminator-Database/issues"
+  },
+  "resources": [
+    {
+      "name": "BATTER",
+      "type": "Tool",
+      "description": "Predict bacterial transcription terminators and explore conserved RNA 3′ stem-loop structures across genomes and metagenomes.",
+      "publication": "Microbiome · 2026",
+      "url": "https://github.com/xu-research-lab/BATTER"
+    },
+    {
+      "name": "RAPPTOR",
+      "type": "Web Server",
+      "description": "Explore bacterial promoter data, browse genomic context, download datasets and run promoter predictions.",
+      "publication": "",
+      "url": "https://rapptor.xulab.science/"
+    }
+  ]
+}

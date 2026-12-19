@@ -1,0 +1,105 @@
+{
+  "33900014": {
+    "related": {
+      "parent_series": [
+        "GSE162169"
+      ]
+    }
+  },
+  "33947798": {
+    "related": {
+      "supporting": [
+        "GSE128216"
+      ]
+    }
+  },
+  "35491820": {
+    "related": {
+      "supporting": [
+        "E-MTAB-541",
+        "E-MTAB-7650",
+        "E-MTAB-9075",
+        "GSE94713"
+      ]
+    }
+  },
+  "35524564": {
+    "related": {
+      "source_series": [
+        "GSE95211"
+      ],
+      "supporting": [
+        "GSM5695793",
+        "GSE189181"
+      ]
+    },
+    "note": "Verified sample: GSM2500131"
+  },
+  "35732665": {
+    "related": {
+      "parent_series": [
+        "GSE158830"
+      ]
+    }
+  },
+  "37402717": {
+    "related": {
+      "supporting": [
+        "GSE222084",
+        "GSE222085",
+        "GSE222086"
+      ],
+      "parent_series": [
+        "GSE222088"
+      ]
+    }
+  },
+  "39241085": {
+    "related": {
+      "parent_series": [
+        "GSE243809"
+      ]
+    }
+  },
+  "39883015": {
+    "related": {
+      "parent_series": [
+        "GSE275083"
+      ]
+    }
+  },
+  "40524956": {
+    "related": {
+      "reported": [
+        "GSE97637"
+      ]
+    },
+    "note": "Data S3",
+    "tables": {
+      "BTED_P1_40524956": "Data S3"
+    }
+  },
+  "40586304": {
+    "reused": true,
+    "note": "Reused sequencing data"
+  },
+  "42156950": {
+    "related": {
+      "reported": [
+        "PRJNA1250544"
+      ]
+    },
+    "note": "Supplementary Table 3, TTS_A and TTS_B",
+    "tables": {
+      "R10_Mtb_2026_A": "Supplementary Table 3, TTS_A",
+      "R10_Mtb_2026_B": "Supplementary Table 3, TTS_B"
+    }
+  },
+  "29794222:GCF_000013425.1": {
+    "conflict": [
+      "NC_007795.1",
+      "NC_000964.3"
+    ],
+    "note": "Reference conflict: NC_007795.1 (study), NC_000964.3 (signal headers). Coordinates unverified."
+  }
+}

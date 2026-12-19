@@ -8,6 +8,11 @@
   const resultRange = document.querySelector("[data-result-range]");
   const empty = document.querySelector("[data-empty]");
   const clear = document.querySelector("[data-clear-filters]");
+  const clearSearch = document.querySelector("[data-clear-search]");
+  const clearEmpty = document.querySelector("[data-clear-empty]");
+  const panel = document.querySelector(".collection-directory .genome-directory-panel");
+  const skeleton = document.querySelector("[data-genome-skeleton]");
+  const tableScroll = document.querySelector(".genome-table-scroll");
   const dataType = document.querySelector("[data-genome-dataset]");
   const filters = [
     ["source", document.querySelector("[data-genome-source-filter]"), "genomeSource"],
@@ -24,20 +29,62 @@
   const taxonomy = Array.from(document.querySelectorAll("[data-taxonomy-rank]"));
   if (!form || !search || !tbody) return;
 
+  function setDirectoryState(state) {
+    if (!panel) return;
+    panel.dataset.loadState = state;
+    if (skeleton) skeleton.hidden = state !== "loading";
+    tableScroll?.setAttribute("aria-busy", String(state === "loading"));
+    if (state !== "ready" && state !== "empty") {
+      tbody.hidden = true;
+      if (resultCount) resultCount.hidden = true;
+      empty.hidden = true;
+      pageNumber.textContent = "";
+      pageNumber.disabled = true;
+    }
+    if (state === "ready" || state === "empty") tableScroll.scrollTop = 0;
+    if (clearSearch) clearSearch.hidden = !search.value;
+  }
+  clearSearch?.addEventListener("click", () => {
+    search.value = "";
+    if (form.dataset.genomePages) form.requestSubmit();
+    else search.dispatchEvent(new Event("input", { bubbles: true }));
+    search.focus();
+  });
+  search.addEventListener("input", () => { if (clearSearch) clearSearch.hidden = !search.value; });
+  clearEmpty?.addEventListener("click", () => clear?.click());
+
   const rows = Array.from(tbody.querySelectorAll("[data-genome-row]"));
   if (dataType) rows.forEach(row => { row.node = row; });
   const sortButtons = Array.from(document.querySelectorAll("[data-sort]"));
-  const sortFields = new Set(["accession", "organism", "size", "endpoints", ...(dataType ? ["predictions"] : [])]);
+  const showOrganism = sortButtons.some(button => button.dataset.sort === "organism");
+  const sortFields = new Set(["accession", ...(showOrganism ? ["organism"] : []), "size", "endpoints", ...(dataType ? ["predictions"] : []), ...(form.dataset.genomePrefix === "gem" ? ["annotation"] : [])]);
   const numericFields = new Set(["size", "endpoints", "predictions"]);
   const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
   const defaultSort = form.dataset.defaultSort || "endpoints";
+  const defaultDirection = ["accession", "annotation"].includes(defaultSort) ? "asc" : "desc";
   let sortField = defaultSort;
-  let direction = "desc";
+  let direction = defaultDirection;
   let page = 0;
-  const pageSize = 25;
+  const pageSize = panel ? 10 : 25;
   let catalogueReady = !dataType;
   let sortedBy = "";
   if (form.dataset.genomePages) { initPaged(); return; }
+
+  function updatePageNumber(total) {
+    const pages = Math.ceil(total / pageSize);
+    if (pageNumber.tagName !== "SELECT") {
+      pageNumber.textContent = total ? `${page + 1} / ${pages}` : "";
+      return;
+    }
+    pageNumber.replaceChildren(...Array.from({ length: pages }, (_, index) => {
+      const option = document.createElement("option");
+      option.value = String(index);
+      option.textContent = `${index + 1} / ${pages.toLocaleString("en-US")}`;
+      return option;
+    }));
+    pageNumber.value = String(page);
+    pageNumber.disabled = pages < 2;
+  }
 
   function updateSortHeaders() {
     sortButtons.forEach(button => {
@@ -51,24 +98,33 @@
     const explicitSort = sortFields.has(params.get("sort"));
     sortField = explicitSort ? params.get("sort") : defaultSort;
     const order = params.get("direction") || params.get("order");
-    direction = ["asc", "desc"].includes(order) ? order : explicitSort ? "asc" : "desc";
+    direction = ["asc", "desc"].includes(order) ? order : explicitSort ? "asc" : defaultDirection;
     // Retired sort links keep their filters, using the collection's default
     // order for training and descending order for predictions.
-    if (params.get("sort") === "training" || sortField === "predictions") direction = "desc";
+    if (params.get("sort") === "training" || (!showOrganism && params.get("sort") === "organism")) direction = defaultDirection;
+    if (sortField === "predictions") direction = "desc";
   }
 
   function initPaged() {
     const pages = new Map();
+    const facetScopes = new Map();
     const menus = [...filters.map(([field, select]) => [field, select]), ...(dataType ? [["dataset", dataType]] : [])];
     const labels = new Map(menus.map(([, select]) => [select, new Map(Array.from(select.options).map(option => [option.value, option.textContent]))]));
-    let sequence = 0, controller, searchTimer, localCatalogue, localLoadedAt = 0, useLocal = true;
+    let sequence = 0, controller, localCatalogue, localLoadedAt = 0, useLocal = true;
+    let collectionReady = !form.dataset.awaitCollectionVersion;
+    const sessionCache = globalThis.BTEDDirectoryCache;
 
-    // The complete experimental collection fits on one D1 page. Reuse that
-    // response for interactive filters; never substitute a bundled snapshot.
+    // Load the small experimental collection once, then filter and paginate
+    // locally for 60 seconds; never substitute a bundled snapshot.
     function filterExperimental(data, url) {
       const ranks = taxonomy.map(s => s.dataset.taxonomyRank);
-      const fields = ["source", "genome_type", "annotation", "dataset", ...("assay" in data.facets ? ["assay"] : []), ...ranks];
-      const selected = Object.fromEntries(fields.map(k => [k, url.searchParams.get(k) || ""]));
+      const fields = ["source", "genome_type", "annotation", "dataset", ...("assay" in data.facets ? ["assay"] : []), ...("reference_status" in data.facets ? ["reference_status"] : []), ...ranks];
+      const selected = Object.fromEntries(fields.map(k => {
+        let value = url.searchParams.get(k) || "";
+        if (k === "assay" && ["RNA-oligo 3′-end-seq", "RNA-oligo 3'-end-seq", "RNA oligo 3′-end-seq", "RNA oligo 3'-end-seq"].includes(value)) value = "3′ end-mapping";
+        if (k === "assay" && value === "3′ RNA-seq (modified from Term-seq)") value = "Term-seq";
+        return [k, value];
+      }));
       const q = (url.searchParams.get("q") || "").normalize("NFKC").toLowerCase().trim();
       const tokens = q.split(/[^\p{L}\p{N}_.-]+/u).filter(Boolean);
       const datasets = {experimental:"endpoints", prediction:"predictions", augmentation:"training"};
@@ -96,12 +152,16 @@
       }
       const key = {accession:"accession_key",organism:"organism_key"}[sortField] || sortField;
       const rows = data.rows.filter(r => matches(r)).sort((a,b) => {
-        const x=a.filterData[key], y=b.filterData[key];
+        const retained = Number(a.filterData.reference_status === "original") - Number(b.filterData.reference_status === "original");
+        if (retained) return retained;
+        const x=key === "accession_key" ? a.batter[0] : a.filterData[key], y=key === "accession_key" ? b.batter[0] : b.filterData[key];
         if (key === "size" && (x == null) !== (y == null)) return Number(x == null)-Number(y == null);
         const order=x < y ? -1 : x > y ? 1 : 0;
-        return (direction === "desc" ? -order : order) || (a.filterData.accession_key < b.filterData.accession_key ? -1 : 1);
+        return (direction === "desc" ? -order : order) || (a.batter[0] < b.batter[0] ? -1 : 1);
       });
-      return {...data, rows, total:rows.length, page:1, facets};
+      const requested = Number(url.searchParams.get("page") || 1);
+      const current = Math.max(1, Math.min(requested, Math.ceil(rows.length / pageSize)));
+      return {...data, rows:rows.slice((current - 1) * pageSize, current * pageSize), total:rows.length, page:current, page_size:pageSize, facets};
     }
 
     function restoreMenu(select, value) {
@@ -140,10 +200,12 @@
         let value = params.get(param) || "";
         if (param === "annotation" && ["Incompatible", "Unavailable", "Not cataloged"].includes(value)) value = "Missing";
         if (param === "assay" && value === "3′ RNA-seq (modified from Term-seq)") value = "Term-seq";
+        if (param === "assay" && ["RNA-oligo 3′-end-seq", "RNA-oligo 3'-end-seq", "RNA oligo 3′-end-seq", "RNA oligo 3'-end-seq", "3′ end-mapping"].includes(value)) value = "3′ end-mapping";
         restoreMenu(select, value);
       });
       readSort(params);
-      page = Math.max(0, Math.min(1999, (Number(params.get("page")) || 1) - 1));
+      const requested = Number(params.get("page") || 1);
+      page = Number.isSafeInteger(requested) && requested > 0 ? requested - 1 : 0;
     }
 
     function showPage(data) {
@@ -154,7 +216,7 @@
       count.textContent = data.total.toLocaleString("en-US");
       const start = data.total ? page * pageSize + 1 : 0;
       resultRange.textContent = `Showing ${start.toLocaleString("en-US")}–${Math.min((page + 1) * pageSize, data.total).toLocaleString("en-US")}`;
-      pageNumber.textContent = data.total ? `${page + 1} / ${Math.ceil(data.total / pageSize)}` : "";
+      updatePageNumber(data.total);
       previous.disabled = page === 0;
       next.disabled = (page + 1) * pageSize >= data.total;
       empty.hidden = data.total !== 0;
@@ -170,6 +232,7 @@
 
 
       loadStatus.textContent = ""; retry.hidden = true;
+      setDirectoryState(data.total ? "ready" : "empty");
     }
 
     async function loadPage() {
@@ -180,44 +243,80 @@
       if (tokens.length && !tokens.some(token => [...token].length >= 3)) {
         loadStatus.textContent = "Enter at least 3 characters.";
         tbody.hidden = true; resultCount.hidden = true; previous.disabled = true; next.disabled = true;
+        retry.hidden = true;
+        setDirectoryState("query");
         form.inert = false; return;
       }
       const url = new URL(form.dataset.genomePages, window.location.href);
+      url.searchParams.set("page_size", String(pageSize));
       url.searchParams.set("page", String(page + 1)); url.searchParams.set("sort", sortField); url.searchParams.set("direction", direction);
       if (query) url.searchParams.set("q", query);
       if (dataType?.value) url.searchParams.set("dataset", dataType.value);
       filters.forEach(([param, select]) => { if (select.value) url.searchParams.set(param, select.value); });
       taxonomy.forEach(select => { if (select.value) url.searchParams.set(select.dataset.taxonomyRank, select.value); });
       const key = url.href;
+      const scope = new URL(url);
+      ["page", "sort", "direction"].forEach(field => scope.searchParams.delete(field));
+      scope.searchParams.sort();
+      const scopeKey = scope.href;
+      const all = new URL(form.dataset.genomePages, window.location.href);
+      all.searchParams.set("page_size", "100");
+      if (form.dataset.genomePrefix === "experimental" && useLocal && !localCatalogue) {
+        const cached = sessionCache?.read(all.href);
+        const data = cached?.data;
+        if (data && data.total === data.rows?.length && data.total <= 100 && data.rows.every(row => row.filterData)) {
+          localCatalogue = data; localLoadedAt = cached.expires - 60000;
+          form.dataset.browseTotal = String(data.total);
+          form.dispatchEvent(new CustomEvent("bted:directory-total", {detail:{total:data.total}}));
+        }
+      }
+      if (localCatalogue && Date.now() - localLoadedAt < 60000) {
+        showPage(filterExperimental(localCatalogue, url)); form.inert = false; return;
+      }
+      const cachedPage = pages.get(key) || sessionCache?.read(key);
+      if (cachedPage && cachedPage.expires > Date.now()) {
+        facetScopes.set(scopeKey, cachedPage.data.facets);
+        showPage(cachedPage.data); form.inert = false; return;
+      }
+      if (cachedPage) facetScopes.delete(scopeKey);
+      pages.delete(key);
       previous.disabled = true; next.disabled = true;
       loadStatus.textContent = "Loading genomes…"; retry.hidden = true;
+      setDirectoryState("loading");
       try {
         if (form.dataset.genomePrefix === "experimental" && useLocal) {
           if (!localCatalogue || Date.now() - localLoadedAt >= 60000) {
-            const all = new URL(form.dataset.genomePages, window.location.href);
             const response = await fetch(all, {signal:controller.signal});
             if (!response.ok) throw new Error(response.status === 409 ? "version" : "unavailable");
             const data = await response.json();
             if (!Array.isArray(data.rows) || !Number.isInteger(data.total)) throw new Error("unavailable");
-            useLocal = data.total === data.rows.length && data.total <= pageSize;
+            form.dataset.browseTotal = String(data.total);
+            form.dispatchEvent(new CustomEvent("bted:directory-total", {detail:{total:data.total}}));
+            useLocal = data.total === data.rows.length && data.total <= 100;
             if (useLocal) {
               if (data.rows.some(r => !r.filterData)) throw new Error("unavailable");
               localCatalogue=data; localLoadedAt=Date.now();
+              sessionCache?.write(all.href, data);
             }
           }
           if (ticket !== sequence) return;
           if (useLocal) { showPage(filterExperimental(localCatalogue, url)); return; }
         }
-        let data = pages.get(key);
-        if (!data) {
-          const response = await fetch(key, { signal: controller.signal });
-          if (!response.ok) throw new Error(response.status === 409 ? "version" : "unavailable");
-          data = await response.json();
-          if (!Array.isArray(data.rows) || data.rows.length > pageSize || !Number.isInteger(data.total) || !Number.isInteger(data.page)) throw new Error("unavailable");
-          pages.set(key, data);
-          while (pages.size > 12) pages.delete(pages.keys().next().value);
-        }
+        const options = facetScopes.get(scopeKey);
+        if (options) url.searchParams.set("facets", "0");
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error(response.status === 409 ? "version" : "unavailable");
+        const data = await response.json();
+        if (!Array.isArray(data.rows) || data.rows.length > pageSize || !Number.isInteger(data.total) || !Number.isInteger(data.page)) throw new Error("unavailable");
         if (ticket !== sequence) return;
+        if (options) data.facets = options;
+        else {
+          facetScopes.set(scopeKey, data.facets);
+          while (facetScopes.size > 12) facetScopes.delete(facetScopes.keys().next().value);
+        }
+        pages.set(key, {data, expires: Date.now() + 60000});
+        sessionCache?.write(key, data);
+        while (pages.size > 12) pages.delete(pages.keys().next().value);
         showPage(data);
       } catch (error) {
         if (ticket !== sequence || error.name === "AbortError") return;
@@ -225,22 +324,27 @@
         retry.hidden = false;
         // Never label the previous page as the newly requested result.
         tbody.hidden = true; resultCount.hidden = true;
+        setDirectoryState("error");
       } finally { if (ticket === sequence) form.inert = false; }
     }
 
-    function changePage(reset = true, debounce = false) {
-      clearTimeout(searchTimer); sequence++; controller?.abort();
+    function changePage(reset = true) {
+      sequence++; controller?.abort();
       if (reset) page = 0;
       updateUrl();
-      if (debounce && !localCatalogue) searchTimer = setTimeout(loadPage, 300); else loadPage();
+      loadPage();
     }
-    search.addEventListener("input", () => changePage(true, true));
+    search.addEventListener("input", () => {
+      // The small experimental catalogue can filter locally without a request.
+      if (localCatalogue && Date.now() - localLoadedAt < 60000) changePage();
+    });
     form.addEventListener("submit", event => { event.preventDefault(); changePage(); });
     taxonomy.forEach((select, index) => select.addEventListener("change", () => { taxonomy.slice(index + 1).forEach(child => { child.value = ""; }); changePage(); }));
     dataType?.addEventListener("change", () => changePage());
     filters.forEach(([, select]) => select.addEventListener("change", () => changePage()));
     previous?.addEventListener("click", () => { page--; changePage(false); });
     next?.addEventListener("click", () => { page++; changePage(false); });
+    pageNumber?.addEventListener("change", () => { page = Number(pageNumber.value); changePage(false); });
     sortButtons.forEach(button => button.addEventListener("click", () => {
       const nextSort = button.dataset.sort;
       if (!sortFields.has(nextSort)) return;
@@ -251,20 +355,26 @@
       search.value = ""; taxonomy.forEach(select => { select.value = ""; });
       if (dataType) dataType.value = "";
       filters.forEach(([, select]) => { select.value = ""; });
-      sortField = defaultSort; direction = "desc"; changePage();
+      sortField = defaultSort; direction = defaultDirection; changePage();
     });
     form.addEventListener("bted:collection-version", event => {
       const version = event.detail?.version;
       if (!/^[0-9a-f]{24}$/.test(version || "")) return;
       const url = new URL(form.dataset.genomePages, window.location.href);
-      if (url.searchParams.get("v") === version) return;
+      if (collectionReady && url.searchParams.get("v") === version) return;
+      collectionReady = true;
       url.searchParams.set("v", version); form.dataset.genomePages = url.href;
-      pages.clear(); localCatalogue = null; localLoadedAt = 0; useLocal = true;
+      pages.clear(); facetScopes.clear(); localCatalogue = null; localLoadedAt = 0; useLocal = true;
       changePage(false);
     });
+    form.addEventListener("bted:collection-error", () => {
+      if (collectionReady) return;
+      collectionReady = true; loadPage();
+    });
     retry.addEventListener("click", () => changePage(false));
-    window.addEventListener("popstate", () => { clearTimeout(searchTimer); readPagedUrl(); loadPage(); });
-    readPagedUrl(); loadPage();
+    window.addEventListener("popstate", () => { readPagedUrl(); loadPage(); });
+    readPagedUrl();
+    if (collectionReady) loadPage();
   }
 
   function validOption(select, value) {
@@ -292,13 +402,13 @@
 
   function updateUrl() {
     const url = new URL(window.location.href);
-    ["q", "search", "query", "accession", "assembly", "taxon", "rank", "phylum", "class", "order", "family", "genus", "species", "study", "assay", "evidence", "signal", "sort", "dataset", "direction", "page", "source", ...filters.map(([param]) => param)]
+    ["q", "search", "query", "accession", "assembly", "taxon", "rank", "phylum", "class", "order", "family", "genus", "species", "study", "assay", "evidence", "signal", "sort", "dataset", "direction", "page", "source", "reference_status", ...filters.map(([param]) => param)]
       .forEach((key) => url.searchParams.delete(key));
     if (search.value.trim()) url.searchParams.set("q", search.value.trim());
     taxonomy.forEach(select => { if (select.value) url.searchParams.set(select.dataset.taxonomyRank, select.value); });
     if (dataType?.value) url.searchParams.set("dataset", dataType.value);
     filters.forEach(([param, select]) => { if (select.value) url.searchParams.set(param, select.value); });
-    if (sortField !== defaultSort || direction !== "desc") {
+    if (sortField !== defaultSort || direction !== defaultDirection) {
       url.searchParams.set("sort", sortField);
       url.searchParams.set("direction", direction);
     }
@@ -370,7 +480,7 @@
       page = Math.max(0, Math.min(page, Math.ceil(matched.length / pageSize) - 1));
       for (const row of matched.slice(page * pageSize, (page + 1) * pageSize)) tbody.append(row.node || genomeRow(row));
       previous.disabled = page === 0; next.disabled = (page + 1) * pageSize >= matched.length;
-      pageNumber.textContent = matched.length ? `${page + 1} / ${Math.ceil(matched.length / pageSize)}` : "";
+      updatePageNumber(matched.length);
     }
     if (count) count.textContent = matched.length.toLocaleString("en-US");
     if (resultRange) {
@@ -398,6 +508,7 @@
   filters.forEach(([, select]) => select.addEventListener("change", changed));
   previous?.addEventListener("click", () => { page--; render(); });
   next?.addEventListener("click", () => { page++; render(); });
+  pageNumber?.addEventListener("change", () => { page = Number(pageNumber.value); render(); });
   sortButtons.forEach((button) => button.addEventListener("click", () => {
     const next = button.dataset.sort;
     if (!sortFields.has(next)) return;
@@ -414,7 +525,7 @@
     if (dataType) dataType.value = "";
     filters.forEach(([, select]) => { select.value = ""; });
     sortField = defaultSort;
-    direction = "desc";
+    direction = defaultDirection;
     changed();
   });
   window.addEventListener("popstate", () => { page = 0; readUrl(); render(); });
@@ -425,40 +536,72 @@
   function genomeRow(row) {
     const record = row.batter;
     const tr = document.createElement("tr");
-    const href = `${form.dataset.genomePrefix || "genomes"}/${encodeURIComponent(record[0])}`;
-    for (const label of ["Genome ID", "Genome source", "Organism", "Taxonomy", "Genome size", "3′-end data", ...(filters.some(([field]) => field === "assay") ? ["Sequencing technology"] : []), "Annotation"]) {
+    const gem = form.dataset.genomePrefix === "gem";
+    const otu = gem && record[2];
+    const href = `${form.dataset.genomePrefix || "genomes"}/${encodeURIComponent(otu || record[0])}`;
+    for (const label of ["Genome ID", gem ? "Collection" : "Genome source", ...(showOrganism ? ["Organism"] : []), "Taxonomy", "Genome size", "3′-end data", ...(filters.some(([field]) => field === "assay") ? ["Sequencing methods"] : []), "Annotation"]) {
       const td = document.createElement("td"); td.dataset.label = label;
       if (label === "Genome ID") {
         const link = document.createElement("a"), code = document.createElement("code");
-        link.className = "genome-table-name"; link.href = href; code.textContent = record[0]; link.append(code); td.append(link);
-        showOtu(td, record[2]);
-      } else if (label === "Genome source") {
-        td.textContent = referenceSource(record[12]);
-      } else if (label === "Organism") {
-        const name = document.createElement("span"); name.className = "genome-organism"; name.textContent = record[3]; td.append(name);
-        // The experimental RefSeq catalogue has no consistently curated genome-type field.
-        // Keep the organism name, but do not advertise an uninformative "Type not recorded" badge.
-        if (form.dataset.genomePrefix !== "experimental") {
-          const type = document.createElement("small"); type.textContent = ({ MAG: "Metagenome-assembled", SAG: "Single-cell amplified", isolate: "Isolate", environmental: "Environmental", unknown: "Type not recorded" })[record[4]] || record[4]; td.append(type);
+        link.className = "genome-table-name"; link.href = href; code.textContent = otu || record[0]; link.append(code); td.append(link);
+        if (row.referenceStatus?.status === "original") {
+          const badge = document.createElement("span");
+          badge.className = `reference-status reference-status-${row.referenceStatus.status}`;
+          badge.textContent = window.BTEDExperimentalAssemblies?.referenceLabel(row.referenceStatus.status) || "";
+          badge.title = window.BTEDExperimentalAssemblies?.referenceNote || "";
+          td.append(badge);
         }
+        if (otu && /^GC[AF]_\d+\.\d+$/.test(record[0])) {
+          const accession = document.createElement("small");
+          accession.textContent = record[0]; td.append(accession);
+        } else if (!gem) showOtu(td, record[2]);
+      } else if (label === "Collection") {
+        td.textContent = "GEM";
+      } else if (label === "Genome source") {
+        if (panel) {
+          const source = document.createElement("span"); source.className = "genome-source-tag";
+          source.textContent = referenceSource(record[12]); td.append(source);
+        } else td.textContent = referenceSource(record[12]);
+      } else if (label === "Organism") {
+        const name = document.createElement("span"); name.className = "genome-organism";
+        name.textContent = form.dataset.genomePrefix === "experimental"
+          ? (window.BTEDExperimentalAssemblies?.displayName(record[0], record[3]) || record[3]) : record[3];
+        globalThis.BTEDTaxonText?.set(name, name.textContent);
       } else if (label === "Taxonomy") {
         const phylum = document.createElement("span"), genus = document.createElement("small");
-        phylum.textContent = row.dataset.taxonomyPhylum || (row.dataset.taxonomyStatus === "pending" ? "NCBI taxonomy unavailable" : "Not assigned"); genus.textContent = row.dataset.taxonomyGenus || (row.dataset.taxonomyStatus === "pending" ? "Exact NCBI taxonomy unavailable for this assembly." : "Genus not assigned"); td.append(phylum, genus);
+        phylum.textContent = row.dataset.taxonomyPhylum || (row.dataset.taxonomyStatus === "pending" ? "Taxonomy pending" : "Not recorded"); genus.textContent = row.dataset.taxonomyGenus || (row.dataset.taxonomyStatus === "pending" ? "Pending in BTED" : "Genus not recorded");
+        globalThis.BTEDTaxonText?.set(phylum, phylum.textContent, "phylum");
+        globalThis.BTEDTaxonText?.set(genus, genus.textContent, "genus");
+        if (panel) {
+          const label = document.createElement("button"); label.type = "button"; label.className = "genome-taxonomy-label";
+          label.textContent = `${phylum.textContent} · ${genus.textContent}`;
+          label.title = label.textContent; label.setAttribute("aria-label", label.textContent);
+          label.replaceChildren(phylum, document.createTextNode(" · "), genus); td.append(label);
+        } else td.append(phylum, genus);
       } else if (label === "Genome size") {
         td.dataset.referenceSize = ""; referenceSize(td, row);
       } else if (label === "3′-end data") {
         const counts = document.createElement("div"); counts.className = "genome-data-counts";
-        for (const [type, field, text, title] of [["experimental", "endpoints", "3′-end records", "Study-reported 3′-end records"], ["prediction", "predictions", "Predicted regions", "Model-predicted termination regions"], ["training", "training", "Augmented regions", "OTU-derived and Rfam-derived regions; excludes context windows"]]) {
+        for (const [type, field, text, title] of [["experimental", "endpoints", "transcript 3′-end records", "Study-reported transcript 3′-end records"], ["prediction", "predictions", "Predicted terminators", "Terminator regions predicted by BATTER"], ["training", "training", "Putative terminators", "BATTER training candidates (OTU-derived and Rfam-derived spans); excludes sequence context windows"]]) {
           if (!Number(row.dataset[`sort${field[0].toUpperCase()}${field.slice(1)}`])) continue;
           const badge = document.createElement("span"), number = document.createElement("b");
           badge.className = `genome-evidence ${type}${Number(row.dataset[`sort${field[0].toUpperCase()}${field.slice(1)}`]) ? "" : " unavailable"}`;
           badge.title = title; number.textContent = Number(row.dataset[`sort${field[0].toUpperCase()}${field.slice(1)}`] || 0).toLocaleString("en-US");
           const signalCount = type === "experimental" ? Number(row.dataset.signalTracks || 0) : 0;
-          badge.append(number, ` ${text}${signalCount ? ` · ${signalCount.toLocaleString("en-US")} signal track${signalCount === 1 ? "" : "s"}` : ""}`); counts.append(badge);
+          if (panel) {
+            const label = document.createElement("span"); label.className = "genome-count-label";
+            label.textContent = {experimental:"transcript 3′-end records", prediction:"predicted", training:"putative"}[type];
+            badge.append(number, label); counts.append(badge);
+            if (signalCount) {
+              const signal = document.createElement("small"), count = document.createElement("b");
+              signal.className = "genome-signal-count"; count.textContent = signalCount.toLocaleString("en-US");
+              signal.append(count, ` signal track${signalCount === 1 ? "" : "s"}`); counts.append(signal);
+            }
+          } else { badge.append(number, ` ${text}${signalCount ? ` · ${signalCount.toLocaleString("en-US")} signal track${signalCount === 1 ? "" : "s"}` : ""}`); counts.append(badge); }
         }
-        if (!counts.children.length) counts.textContent = form.dataset.genomePrefix === "experimental" ? "No published 3′-end records" : "—";
+        if (!counts.children.length) counts.textContent = form.dataset.genomePrefix === "experimental" ? "No published transcript 3′-end records" : "—";
         td.append(counts);
-      } else if (label === "Sequencing technology") {
+      } else if (label === "Sequencing methods") {
         const tags = document.createElement("div"); tags.className = "genome-assay-tags";
         for (const technology of row.sequencingTechnologies || []) {
           const tag = document.createElement("span"); tag.className = "genome-assay-tag"; tag.textContent = technology; tags.append(tag);
@@ -482,6 +625,7 @@
   }
 
   function referenceSource(source) {
+    if (form.dataset.genomePrefix === "gtdb") return "GTDB";
     return ({ "NCBI-RefSeq": "NCBI RefSeq", "NCBI-MAG": "NCBI GenBank", "NCBI-SAG": "NCBI GenBank" })[source] || source || "Not recorded";
   }
 
@@ -517,7 +661,7 @@
     const badge = document.createElement("span");
     badge.className = `genome-annotation${status === "matched" || recovered ? "" : " unavailable"}`;
     badge.textContent = annotationLabel(status, recovered);
-    badge.title = ({ matched: "Reference annotation", mismatch: "Reference mismatch", contig_mismatch: "Reference mismatch", unavailable: "Annotation unavailable", download_failed: "Download failed", invalid_gff: "Invalid annotation coordinates", no_ncbi_accession: "No registered annotation source" })[status] || "Annotation missing";
+    badge.title = ({ matched: "Reference annotation", mismatch: "Reference mismatch", contig_mismatch: "Reference mismatch", unavailable: "Annotation not available in BTED", download_failed: "Download failed", invalid_gff: "Invalid annotation coordinates", no_ncbi_accession: "No registered annotation source" })[status] || "Annotation status not recorded";
     if (recovered) badge.title = `Annotation: ${recovered.matched_reference_contigs}/${recovered.total_reference_contigs} contigs${recovered.coverage === "partial" ? " (partial)" : ""}`;
     return badge;
   }

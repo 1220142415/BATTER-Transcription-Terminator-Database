@@ -10,7 +10,7 @@ from html.parser import HTMLParser
 from html import escape
 from pathlib import Path
 
-from build_v0_4_site import TAXONOMY_RANKS, load_reference_sizes
+from build_site import TAXONOMY_RANKS, load_reference_sizes
 
 ROOT = Path(__file__).resolve().parents[1]
 

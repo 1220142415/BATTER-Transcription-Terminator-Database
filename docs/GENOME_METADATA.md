@@ -18,8 +18,9 @@ The Cloudflare Worker uses D1 for live descriptions. Experimental HTML contains 
 | Computational metadata and shared detail links | `/api/batter-catalogue`, `/api/batter/<genome>` |
 
 The retired aggregate directory and home-summary APIs return HTTP 410; use the
-collection APIs above. `/genomes.html` redirects to GEM, while `/genomes/<id>`
-details and their scientific files remain supported.
+collection APIs above. Legacy `/genomes*`, `/methodology*`, and `.html` page routes
+(outside `/jbrowse/`) return HTTP 404; canonical collection routes are
+`/experimental/<accession>`, `/gtdb/<accession>`, and `/gem/<OTU-ID>`.
 
 Page descriptions and home summaries have a 60-second edge cache; experimental browser configurations have a five-minute edge cache. Metadata TSV downloads use `no-store`. These are response caches of D1 queries, not a second editable data source.
 
@@ -43,9 +44,12 @@ release numbers. The lineage does not rename the study organism or strain.
 See [classification records and defaults](COLLECTIONS.md#classification-records-and-defaults)
 for keys, statuses, evidence, API and migration rules.
 
-Nineteen of the 20 experimental members have verified NCBI assembly-version/TaxID matches. The wider 21-reference registry also retains the audit-only GCF_000005845.2.
-`GCF_000005845.1` remains pending because its official assembly report is empty;
-classification is not borrowed from `.2`. GTDB R207.0 supplies 18 exact matches among the 20 experimental members.
+All 30 current experimental references have verified NCBI classification and
+supplementary GTDB R207.0 classification. GTDB coverage comprises 25 exact
+catalogue matches and five GTDB-Tk 2.3.2/R207_v2 classifications.
+`GCF_000005845.1` retains recorded TaxID-based NCBI provenance; classification is
+not borrowed from `.2`. The frozen S002 source remains audit-only, while
+`GCF_000005845.2` is an experimental member through later accepted sources.
 ZIP metadata includes the default classification source/status/TaxID/lineage and
 the separate supplementary GTDB classification without replacing study species.
 
@@ -73,20 +77,19 @@ Legacy overlapping experimental/computational pages retain a separate computatio
 
 ## Study context
 
-The top summary separates experimental 3′-end records, predicted regions and augmentation / Rfam regions. Unavailable catalogue entries display `Not available`; a registered count of zero remains `0`. Augmentation counts include OTU and Rfam spans, exclude their context windows, and retain the component counts. Experimental counts sum source records and can include overlapping sites.
+The top summary separates experimental 3′-end records, predicted regions and putative terminators. Unavailable catalogue entries display `Not available`; a registered count of zero remains `0`. Putative terminator counts include OTU and Rfam spans, exclude their context windows, and retain the component counts. Experimental counts sum source records and can include overlapping sites.
 
 Each study card shows the paper title, first author, journal, year and PubMed link, followed by the 3′-end assay, sample strain, genotype, verified conditions, replicates and raw-data accession links. `3′-end assay` identifies the sequencing method behind the collected RNA 3′ ends, not all methods in the paper. Counts sum records for that paper and genome, with per-dataset counts when the paper has multiple source records; overlapping coordinates are not deduplicated. Interpretation notes, including RNA processing, shared sequencing data and known sample/reference strain differences, remain visible. Internal source IDs, evidence classes and licences are not displayed as card fields.
 
 D1 `publications` supplies production titles, DOIs, authors, journal and year. The offline registry `data/registry/publications.tsv` contains 14 paper titles and DOIs from the audited `corrected-metadata/experimental-metadata.corrected.tsv`; repeated PMID entries were checked for agreement. The historical citation import also used `study_citations.v0.4.0.tsv`. Titles link to the paper DOI.
 
-Experimental and combined pages use one study-download action, `Download study files`, rather than individual study-file or source-metadata buttons. The archive retains its experimental GFF3 and related scientific TSV files, but generates `metadata.tsv` from current D1 records. It does not add reference, prediction or BigWig files. Pure computational pages retain their data-file downloads. Scientific file registration is unchanged.
+Experimental and combined pages use one study-download action, `Download study files`, alongside registered dataset downloads. The archive includes the registered experimental GFF3/BED files, indexes, coordinate/source-record mappings and related tables, with `metadata.tsv` generated from current D1 records. Projected datasets include processing and original-reference fields. Reference, prediction and BigWig files retain separate download links. Pure computational pages retain their data-file downloads.
 
 The independent experimental collection additionally displays its existing model
 predictions with separate counts and download links under `Predicted regions`.
-The study ZIP remains experimental-only. Eighteen experimental members use D1-registered
-BATTER-TPE assets; two reuse sequence-verified computational overlays. Their
-prediction count and download cover the computational reference, whose contig
-scope is shown explicitly when it differs from the experimental reference.
+The study ZIP remains experimental-only. Prediction counts and files use the
+registered per-assembly bindings. Each download retains its actual reference and
+contig scope, including explicit differences from experimental-reference scope.
 
 Where a verified browser signal is registered, a separate BigWig block identifies its GEO sample or condition-specific sample group and protocol. These conditions describe the displayed signal, not necessarily every endpoint in the paper. Production reads `signal_sample` and `signal_conditions` from D1 `tracks.metadata_json`. Their reviewed import inputs are `experimental-signals.json` and `s021-derived-signals.json`. Unverified sample links and conditions are not inferred.
 

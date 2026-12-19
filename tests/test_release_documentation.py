@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ReleaseDocumentationTests(unittest.TestCase):
     def test_project_documentation_and_code_are_english(self) -> None:
-        paths = list(ROOT.glob("*.md"))
+        # Workspace instructions follow the maintainer's language; public docs use English.
+        paths = [p for p in ROOT.glob("*.md") if p.name != "AGENTS.md"]
         for directory in ("docs", "scripts", "worker/src", "bted_pipeline", "tests", "database", "site", "jbrowse-plugin/src", ".github", "data"):
             paths.extend(p for p in (ROOT / directory).rglob("*") if p.is_file()
                          and (p.suffix == ".md" or (directory != "data" and p.suffix in {".py", ".js", ".mjs", ".sql", ".html", ".css", ".yml"})))
@@ -19,7 +20,7 @@ class ReleaseDocumentationTests(unittest.TestCase):
                 self.assertIsNone(re.search(r"[\u3400-\u9fff]", path.read_text(encoding="utf-8")))
 
     def test_release_notes_explain_current_files_and_evidence(self) -> None:
-        release = (ROOT / "docs/releases/v0.4.0.md").read_text(encoding="utf-8")
+        release = (ROOT / "docs/experimental-files.md").read_text(encoding="utf-8")
         for required in (
             "genomes/<assembly-accession>/", "`metadata.tsv`", "`endpoints.gff3.gz`",
             "`gene_associations.tsv.gz`", "`condition_observations.tsv.gz`",
@@ -37,7 +38,7 @@ class ReleaseDocumentationTests(unittest.TestCase):
         self.assertTrue((ROOT / "database/schema.sql").is_file())
         self.assertTrue((ROOT / "worker/src/worker.js").is_file())
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("docs/releases/v0.4.0.md", readme)
+        self.assertIn("docs/experimental-files.md", readme)
         self.assertIn("docs/deployment.md", readme)
         self.assertNotIn("docs/releases/v0.3.0.md", readme)
 

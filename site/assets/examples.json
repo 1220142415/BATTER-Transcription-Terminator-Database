@@ -1,0 +1,125 @@
+{
+  "schema_version": "1",
+  "checked_on": "2026-12-07",
+  "coordinate_system": "1-based, inclusive",
+  "view_filters": "Default Primary and unclassified experimental ends. Feature-filter switches are not encoded by Share view v1.",
+  "examples": [
+    {
+      "id": "experimental-prediction",
+      "title": "A 3′ end at a predicted boundary",
+      "collection": "experimental",
+      "genome_id": "GCF_000009045.1",
+      "contig": "NC_000964.3",
+      "start": 1620000,
+      "end": 1620900,
+      "center": 1620450,
+      "zoom": 1,
+      "tracks": [
+        [
+          "BTED_GCF_000009045_1_refseq",
+          72
+        ],
+        [
+          "BTED_GCF_000009045_1_genes",
+          60
+        ],
+        [
+          "bted_v04_batter_s1_003_endpoints",
+          60
+        ],
+        [
+          "bted_gsm2500127_mirrored_signal",
+          100
+        ],
+        [
+          "bted_experimental_prediction",
+          60
+        ]
+      ],
+      "description": "On NC_000964.3 (+ strand), the Rend-seq end at 1,620,442 matches the 3′ boundary of a prediction at 1,620,411–1,620,442.",
+      "pmids": [
+        "29606352"
+      ],
+      "features": [
+        {
+          "type": "experimental_3prime_end",
+          "position": 1620442,
+          "strand": "+"
+        },
+        {
+          "type": "predicted_terminator",
+          "start": 1620411,
+          "end": 1620442,
+          "strand": "+"
+        }
+      ],
+      "view_url": "https://bted.xulab.science/experimental/GCF_000009045.1?view=1&ref=NC_000964.3&center=1620450&zoom=1&rev=0&tracks=BTED_GCF_000009045_1_refseq%3A72%2CBTED_GCF_000009045_1_genes%3A60%2Cbted_v04_batter_s1_003_endpoints%3A60%2Cbted_gsm2500127_mirrored_signal%3A100%2Cbted_experimental_prediction%3A60",
+      "source_revisions": {
+        "endpoints": "eea5b7225975b224a1c837f60c4fa10497fef022",
+        "predictions": "1276a8436cebd8e4a646e7d437a04ae6f944e63d"
+      }
+    },
+    {
+      "id": "pyrr-neighborhood",
+      "title": "The pyrR gene neighborhood",
+      "collection": "experimental",
+      "genome_id": "GCF_000009045.1",
+      "contig": "NC_000964.3",
+      "start": 1617800,
+      "end": 1619600,
+      "center": 1618700,
+      "zoom": 1.8,
+      "tracks": [
+        [
+          "BTED_GCF_000009045_1_refseq",
+          72
+        ],
+        [
+          "BTED_GCF_000009045_1_genes",
+          80
+        ],
+        [
+          "bted_v04_batter_s1_003_endpoints",
+          60
+        ],
+        [
+          "bted_gsm2500127_mirrored_signal",
+          100
+        ],
+        [
+          "bted_experimental_prediction",
+          60
+        ]
+      ],
+      "description": "The + strand transcript 3′ end at 1,618,967 lies 118 nt downstream of the pyrR CDS (BSU_15470; 1,618,304–1,618,849). The nearby prediction at 1,618,889–1,618,940 has a different 3′ boundary.",
+      "pmids": [
+        "29606352"
+      ],
+      "features": [
+        {
+          "type": "gene",
+          "name": "pyrR",
+          "locus_tag": "BSU_15470",
+          "start": 1618304,
+          "end": 1618849
+        },
+        {
+          "type": "experimental_3prime_end",
+          "position": 1618967,
+          "strand": "+"
+        },
+        {
+          "type": "predicted_terminator",
+          "start": 1618889,
+          "end": 1618940,
+          "strand": "+"
+        }
+      ],
+      "view_url": "https://bted.xulab.science/experimental/GCF_000009045.1?view=1&ref=NC_000964.3&center=1618700&zoom=1.8&rev=0&tracks=BTED_GCF_000009045_1_refseq%3A72%2CBTED_GCF_000009045_1_genes%3A80%2Cbted_v04_batter_s1_003_endpoints%3A60%2Cbted_gsm2500127_mirrored_signal%3A100%2Cbted_experimental_prediction%3A60",
+      "source_revisions": {
+        "endpoints": "eea5b7225975b224a1c837f60c4fa10497fef022",
+        "predictions": "1276a8436cebd8e4a646e7d437a04ae6f944e63d"
+      }
+    }
+  ]
+}

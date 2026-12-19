@@ -18,11 +18,9 @@ from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, urlsplit
 
-from build_assembly_downloads import RELEASE_VERSION, build as build_assembly_downloads, load_sources
-from build_v0_3_site import build_site as build_v03_site
 from build_batter_browser import build as build_batter_browser
-import build_v0_4_site as v04_site
-from build_v0_4_site import SiteBuildError, build_site as build_v04_site, materialize_browser_tracks, read_release as read_v04_release
+import build_site as v04_site
+from build_site import SiteBuildError, build_site as build_v04_site, materialize_browser_tracks, read_release as read_v04_release
 from experimental_predictions import prediction_assets, load_predictions, apply_prediction_track, prediction_only_config
 from experimental_signals import apply_signal_tracks, signal_assets
 
@@ -39,9 +37,6 @@ RUNTIME_FILES = ("index.html", "manifest.json", "favicon.ico", "robots.txt", "ve
 MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
 STAGE_MARKER = ".bted-stage.json"
 SHA_LINE = re.compile(r"^([0-9a-fA-F]{64})(?:\s+\*?(.+))?$")
-HF_DATA_BASE_PATTERN = re.compile(
-    r"^https://huggingface\.co/datasets/liurulong/terminator/resolve/([0-9a-f]{40})/v0\.3\.0$"
-)
 HF_V04_DATA_BASE_PATTERN = re.compile(
     r"^https://huggingface\.co/datasets/liurulong/terminator/resolve/([0-9a-f]{40})/v0\.4\.0$"
 )
@@ -111,7 +106,14 @@ def patch_sequence_details(js_root: Path) -> None:
     Versioned filenames prevent reuse of an older browser-cached chunk.
     """
     patches = (
-        ("8948", "1785b730", {"hasCDS:d,hasExonOrCDS:u": "hasCDS:d,hasExon:u"}),
+        # Remove only the sequence help dialog trigger, not the sequence controls.
+        ("7496", "d655fb24", {
+            '(0,y.jsx)(h.A,{onClick:()=>{(0,p.getSession)(e).queueDialog(e=>[S,{handleClose:e}])},children:(0,y.jsx)(x.A,{})}),': "",
+        }),
+        ("8948", "1785b730", {
+            "hasCDS:d,hasExonOrCDS:u": "hasCDS:d,hasExon:u",
+            '"gene"===n.type?(0,b.jsx)(o.A,{children:"Note: inspect subfeature sequences for protein/CDS computations"}):null,': "",
+        }),
         ("1578", "93965b43", {
             "y=t.view?.assemblyNames?.[0],{sequence:k,error:R}":
                 "y=t.view?.assemblyNames?.[0],btedFeature=(0,n.useMemo)(()=>new g.A(l),[l]),{sequence:k,error:R}",
@@ -127,18 +129,18 @@ def patch_sequence_details(js_root: Path) -> None:
             source = source.replace(old, new)
         # Modified chunks no longer match the upstream source maps.
         source = re.sub(r"\n//# sourceMappingURL=.*", "", source)
-        path.with_name(f"{chunk}.bted-sequence-v1.chunk.js").write_text(source, encoding="utf-8")
+        path.with_name(f"{chunk}.bted-sequence-v3.chunk.js").write_text(source, encoding="utf-8")
         path.unlink()
         for runtime in js_root.glob("*.js"):
             text = runtime.read_text(encoding="utf-8")
             old = f'{chunk}:"{original_version}"'
             if old in text:
-                runtime.write_text(text.replace(old, f'{chunk}:"bted-sequence-v1"'), encoding="utf-8")
+                runtime.write_text(text.replace(old, f'{chunk}:"bted-sequence-v3"'), encoding="utf-8")
     runtimes = list(js_root.glob("main.*.js"))
     if len(runtimes) != 1:
         raise StageError("Expected one pinned JBrowse main runtime")
     runtime = runtimes[0]
-    name = "main.bted-sequence-v1.js"
+    name = "main.bted-sequence-v3.js"
     runtime.rename(runtime.with_name(name))
     index = js_root.parent.parent / "index.html"
     index.write_text(index.read_text(encoding="utf-8").replace(runtime.name, name), encoding="utf-8")
@@ -243,62 +245,6 @@ def run_validator(script_name: str, package_root: Path, *arguments: str) -> None
         raise StageError(f"{script_name} rejected {package_root}")
 
 
-def _endpoint_track(source: dict[str, object], assembly_name: str, gff3_uri: str) -> dict[str, object]:
-    source_id = str(source["source_id"])
-    track_id = f"bted_v03_{source_id.lower()}_endpoints"
-    display_id = f"{track_id}-LinearBasicDisplay"
-    return {
-        "type": "FeatureTrack",
-        "trackId": track_id,
-        "name": f"{source_id} · BTED v0.3.0 endpoints",
-        "description": "BTED v0.3.0 endpoint records. See the source record for provenance and file metadata.",
-        "adapter": {
-            "type": "Gff3Adapter",
-            "gffLocation": {"uri": gff3_uri, "locationType": "UriLocation"},
-        },
-        "displays": [{"type": "LinearBasicDisplay", "displayId": display_id, "showLabels": False}],
-        "category": ["BTED v0.3.0", "Endpoint records"],
-        "assemblyNames": [assembly_name],
-        "metadata": {
-            "release_version": RELEASE_VERSION,
-            "source_id": source_id,
-            "record_count": int(source["record_count"]),
-            "evidence_class": source["evidence_class"],
-        },
-    }
-
-
-def _add_track_to_config(config: dict[str, object], track: dict[str, object]) -> None:
-    tracks = config.setdefault("tracks", [])
-    if not isinstance(tracks, list):
-        raise StageError("JBrowse config tracks must be a list")
-    track_id = str(track["trackId"])
-    existing = next((item for item in tracks if item.get("trackId") == track_id), None)
-    if existing is None:
-        tracks.append(track)
-    elif existing != track:
-        raise StageError(f"Conflicting generated endpoint track in JBrowse config: {track_id}")
-
-    session = config.get("defaultSession", {})
-    views = session.get("views", []) if isinstance(session, dict) else []
-    if not views:
-        raise StageError(f"JBrowse config has no default linear view for {track_id}")
-    view = views[0]
-    view_tracks = view.setdefault("tracks", [])
-    if not any(item.get("configuration") == track_id for item in view_tracks):
-        view_tracks.append({
-            "id": f"{track_id}-view",
-            "type": "FeatureTrack",
-            "configuration": track_id,
-            "minimized": False,
-            "displays": [{
-                "id": f"{track_id}-display",
-                "type": "LinearBasicDisplay",
-                "configuration": str(track["displays"][0]["displayId"]),
-            }],
-        })
-
-
 def _remove_legacy_endpoint_tracks(config: dict[str, object]) -> None:
     """Replace old endpoint/candidate features while keeping reference and signal tracks."""
 
@@ -391,18 +337,6 @@ def _read_config(path: Path) -> dict[str, object]:
     if not isinstance(payload, dict):
         raise StageError(f"JBrowse config must be a JSON object: {path}")
     return payload
-
-
-def normalize_hf_data_base_url(value: str) -> tuple[str, str]:
-    """Require a fixed commit URL for the public v0.3.0 Hugging Face objects."""
-    base = value.strip().rstrip("/")
-    match = HF_DATA_BASE_PATTERN.fullmatch(base)
-    if not match:
-        raise StageError(
-            "--hf-data-base-url must be the fixed v0.3.0 URL "
-            "https://huggingface.co/datasets/liurulong/terminator/resolve/<40-character-commit>/v0.3.0"
-        )
-    return base, match.group(1)
 
 
 def load_public_jbrowse_asset_paths(
@@ -593,191 +527,8 @@ def _all_config_uris(value: object) -> list[str]:
     return found
 
 
-def apply_v03_jbrowse_configs(
-    package_root: Path,
-    downloads_root: Path,
-    mode: str,
-    hf_data_base_url: str,
-    studies_path: Path | None = None,
-) -> dict[str, object]:
-    """Overlay v0.3 tracks and pin every browser data URI to the HF release."""
-    if mode not in {"pages", "worker"}:
-        raise StageError(f"Unknown JBrowse config build mode: {mode}")
-    hf_data_base_url, _revision = normalize_hf_data_base_url(hf_data_base_url)
-    catalog_path = package_root / "catalog.json"
-    catalog = _read_config(catalog_path)
-    asset_paths = load_public_jbrowse_asset_paths(bundle_catalog=catalog)
-    source_catalog = catalog.get("sources", {})
-    assembly_catalog = catalog.get("assemblies", {})
-    if not isinstance(source_catalog, dict) or not isinstance(assembly_catalog, dict):
-        raise StageError("JBrowse release catalog must contain source and assembly mappings")
-
-    sources = load_sources(studies_path) if studies_path is not None else load_sources()
-    source_by_id = {str(source["source_id"]): source for source in sources}
-    generated_ids: dict[str, str] = {}
-
-    def source_config_path(source_id: str) -> Path:
-        source_entry = source_catalog.get(source_id)
-        if not isinstance(source_entry, dict) or not source_entry.get("config"):
-            raise StageError(f"JBrowse release catalog has no config for {source_id}")
-        config_path = (package_root / str(source_entry["config"])).resolve()
-        try:
-            config_path.relative_to(package_root.resolve())
-        except ValueError as exc:
-            raise StageError(f"JBrowse config escapes package root: {config_path}") from exc
-        if not config_path.is_file():
-            raise StageError(f"JBrowse release is missing config for {source_id}: {config_path}")
-        return config_path
-
-    for source_id, source in source_by_id.items():
-        if not source["has_jbrowse"] or not source["record_count"]:
-            continue
-        source_path = source_config_path(source_id)
-        config = _read_config(source_path)
-        _remove_legacy_endpoint_tracks(config)
-        _remove_nonredistributable_signal_tracks(config)
-        _remove_unpublished_text_search_indices(config, asset_paths)
-        rewrite_jbrowse_asset_uris(config, package_root, hf_data_base_url, asset_paths)
-        assemblies = config.get("assemblies", [])
-        if not assemblies or not isinstance(assemblies[0], dict) or not assemblies[0].get("name"):
-            raise StageError(f"{source_id}: config has no assembly name")
-        gff3_uri = f"{hf_data_base_url}/records/{quote(source_id, safe='')}/endpoints.gff3"
-        track = _endpoint_track(source, str(assemblies[0]["name"]), gff3_uri)
-        _add_track_to_config(config, track)
-        source_path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        generated_ids[source_id] = str(track["trackId"])
-        source_catalog[source_id]["v0_3_endpoint_track_id"] = track["trackId"]
-        source_catalog[source_id]["v0_3_endpoint_count"] = source["record_count"]
-        source_catalog[source_id]["release_version"] = RELEASE_VERSION
-        source_catalog[source_id]["track_count"] = len(config["tracks"])
-
-    for assembly, entry in assembly_catalog.items():
-        if not isinstance(entry, dict) or not entry.get("config"):
-            continue
-        source_ids = [source_id for source_id in entry.get("source_ids", []) if source_id in generated_ids]
-        if not source_ids:
-            continue
-        assembly_path = (package_root / str(entry["config"])).resolve()
-        try:
-            assembly_path.relative_to(package_root.resolve())
-        except ValueError as exc:
-            raise StageError(f"JBrowse assembly config escapes package root: {assembly_path}") from exc
-        if not assembly_path.is_file():
-            raise StageError(f"JBrowse release is missing combined config for {assembly}: {assembly_path}")
-        config = _read_config(assembly_path)
-        _remove_legacy_endpoint_tracks(config)
-        _remove_nonredistributable_signal_tracks(config)
-        _remove_unpublished_text_search_indices(config, asset_paths)
-        rewrite_jbrowse_asset_uris(config, package_root, hf_data_base_url, asset_paths)
-        assemblies = config.get("assemblies", [])
-        if not assemblies or not isinstance(assemblies[0], dict) or not assemblies[0].get("name"):
-            raise StageError(f"{assembly}: combined config has no assembly name")
-        for source_id in source_ids:
-            source = source_by_id[source_id]
-            gff3_uri = f"{hf_data_base_url}/records/{quote(source_id, safe='')}/endpoints.gff3"
-            _add_track_to_config(config, _endpoint_track(source, str(assemblies[0]["name"]), gff3_uri))
-        assembly_path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        entry["v0_3_endpoint_track_ids"] = [generated_ids[source_id] for source_id in source_ids]
-        entry["release_version"] = RELEASE_VERSION
-        entry["endpoint_track_ids"] = entry["v0_3_endpoint_track_ids"]
-
-    catalog["release_version"] = RELEASE_VERSION
-    catalog.pop("endpoint_gff3", None)
-    catalog_path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    validate_v03_jbrowse_configs(
-        package_root,
-        downloads_root,
-        source_by_id,
-        generated_ids,
-        source_catalog,
-        assembly_catalog,
-        hf_data_base_url,
-    )
-    return catalog
-
-
-def validate_v03_jbrowse_configs(
-    package_root: Path,
-    downloads_root: Path,
-    source_by_id: dict[str, dict[str, object]],
-    generated_ids: dict[str, str],
-    source_catalog: dict[str, object],
-    assembly_catalog: dict[str, object],
-    hf_data_base_url: str,
-) -> None:
-    hf_data_base_url, _revision = normalize_hf_data_base_url(hf_data_base_url)
-    for source_id, track_id in generated_ids.items():
-        path = package_root / str(source_catalog[source_id]["config"])
-        config = _read_config(path)
-        tracks = [item for item in config.get("tracks", []) if item.get("trackId") == track_id]
-        if len(tracks) != 1:
-            raise StageError(f"{source_id}: generated endpoint track is absent or duplicated")
-        track = tracks[0]
-        uri = track.get("adapter", {}).get("gffLocation", {}).get("uri")
-        expected = f"{hf_data_base_url}/records/{quote(source_id, safe='')}/endpoints.gff3"
-        if uri != expected:
-            raise StageError(f"{source_id}: generated endpoint URI is {uri!r}, expected {expected!r}")
-        gff3 = downloads_root / "records" / source_id / "endpoints.gff3"
-        if not gff3.is_file():
-            raise StageError(f"{source_id}: generated endpoint GFF3 is missing: {gff3}")
-        with gff3.open(encoding="utf-8") as handle:
-            count = sum(1 for line in handle if line and not line.startswith("#"))
-        if count != int(source_by_id[source_id]["record_count"]):
-            raise StageError(f"{source_id}: JBrowse endpoint GFF3 count does not match v0.3.0 sources metadata")
-        for configured_uri in _all_config_uris(config):
-            if not configured_uri.startswith(f"{hf_data_base_url}/"):
-                raise StageError(f"{source_id}: JBrowse data URI is not pinned to the HF release: {configured_uri}")
-            if configured_uri.endswith("/endpoints.gff3"):
-                expected_source_prefix = f"{hf_data_base_url}/records/{quote(source_id, safe='')}/"
-                if not configured_uri.startswith(expected_source_prefix):
-                    raise StageError(f"{source_id}: endpoint track points at another source: {configured_uri}")
-        default_tracks = config.get("defaultSession", {}).get("views", [{}])[0].get("tracks", [])
-        if not any(item.get("configuration") == track_id for item in default_tracks):
-            raise StageError(f"{source_id}: generated endpoint track is not in the default session")
-
-    for assembly, entry in assembly_catalog.items():
-        if not isinstance(entry, dict) or not entry.get("v0_3_endpoint_track_ids"):
-            continue
-        config = _read_config(package_root / str(entry["config"]))
-        actual = {track.get("trackId") for track in config.get("tracks", [])}
-        missing = set(entry["v0_3_endpoint_track_ids"]) - actual
-        if missing:
-            raise StageError(f"{assembly}: combined config is missing v0.3.0 endpoint tracks {sorted(missing)}")
-        for configured_uri in _all_config_uris(config):
-            if not configured_uri.startswith(f"{hf_data_base_url}/"):
-                raise StageError(f"{assembly}: JBrowse data URI is not pinned to the HF release: {configured_uri}")
-
-
 def refresh_checksums(package_root: Path) -> None:
     run_validator("refresh_jbrowse_checksums.py", package_root)
-
-
-def copy_v03_download_tables(destination: Path) -> None:
-    release_root = REPO_ROOT / "data" / "public" / RELEASE_VERSION
-    names = (
-        "release.json",
-        "SHA256SUMS.txt",
-    )
-    for name in names:
-        source = release_root / name
-        if not source.is_file():
-            raise StageError(f"v0.3.0 release is missing required download file: {source}")
-        shutil.copyfile(source, destination / name)
-
-    study_source = release_root / "studies"
-    if not study_source.is_dir():
-        raise StageError(f"v0.3.0 release is missing study packages: {study_source}")
-    studies_destination = destination / "studies"
-    if studies_destination.exists():
-        raise StageError(f"Refusing to overwrite staged study packages: {studies_destination}")
-    shutil.copytree(study_source, studies_destination, copy_function=shutil.copyfile)
-
-    for study_dir in sorted(studies_destination.glob("PMID_*")):
-        expected = {"endpoints.gff3.gz", "metadata.json", "metadata.tsv"}
-        actual = {path.name for path in study_dir.iterdir() if path.is_file()}
-        if not expected.issubset(actual):
-            missing = sorted(expected - actual)
-            raise StageError(f"{study_dir.name}: study package is missing required files {missing}")
 
 
 def normalize_v04_data_base_url(value: str) -> tuple[str, str]:
@@ -1232,12 +983,12 @@ def _endpoint_track_v04(
     context = context or {}
     labels = [context.get("genotype", "").strip(), context.get("replicate_label", "").strip()]
     suffix = f" · {' · '.join(label for label in labels if label)}" if any(labels) else ""
-    title = f"PMID {source['pmid']}{suffix} · 3′ ends"
-    description = "Study-reported 3′ ends."
+    title = f"PMID {source['pmid']}{suffix}"
+    description = "Study-reported transcript 3′ ends."
     evidence_text = (
-        "Author-reported 3′ end"
+        "Author-reported transcript 3′ end"
         if evidence == "author_called_endpoint" else
-        "Literature-curated 3′ end"
+        "Literature-curated transcript 3′ end"
     )
     accession = str(source.get("raw_data_accessions", "")).split(";", 1)[0].strip()
     raw_data_url = (
@@ -1300,7 +1051,7 @@ def _endpoint_track_v04(
             "showLabels": False,
             "height": 140,
         }],
-        "category": ["Experimental 3′ ends", f"PMID {source['pmid']}"],
+        "category": ["Experimental transcript 3′ ends", f"PMID {source['pmid']}"],
         "assemblyNames": [assembly_name],
         "metadata": {
             "release_version": "v0.4.0",
@@ -1311,7 +1062,7 @@ def _endpoint_track_v04(
             "btedAbout": about,
             "btedContigCounts": contig_counts if reference_name else None,
             "btedDownloads": [{
-                "kind": "endpoint", "label": "3′ end GFF3", "url": _v04_jbrowse_uri(asset),
+                "kind": "endpoint", "label": "Transcript 3′ ends (GFF3)", "url": _v04_jbrowse_uri(asset),
                 "filename": f"{source_id}.endpoints.gff3", "source_id": source_id,
             }],
         },
@@ -1435,8 +1186,8 @@ def build_v04_jbrowse_configs(
         metadata_path = str(genome.get("metadata_path", ""))
         metadata_file = release_root.joinpath(*PurePosixPath(metadata_path).parts)
         try:
-            import build_v0_4_site
-            metadata_rows = build_v0_4_site.read_tsv(metadata_file, build_v0_4_site.REQUIRED_METADATA_COLUMNS)
+            import build_site
+            metadata_rows = build_site.read_tsv(metadata_file, build_site.REQUIRED_METADATA_COLUMNS)
         except SiteBuildError as exc:
             raise StageError(str(exc)) from exc
         published = [
@@ -1538,6 +1289,10 @@ def build_v04_jbrowse_configs(
         view["offsetPx"] = start / bp_per_px
         sequence_track = assemblies[0]["sequence"]
         sequence_track["name"] = "Reference sequence"
+        sequence_track["metadata"] = {"btedAbout": {
+            "kind": "sequence", "assembly": assembly, "evidence": "NCBI",
+            "reference_url": f"https://www.ncbi.nlm.nih.gov/datasets/genome/{quote(assembly)}/",
+        }}
         _add_default_track(config, sequence_track["trackId"], "ReferenceSequenceTrack", "LinearReferenceSequenceDisplay")
         view["tracks"].sort(key=lambda track: track.get("configuration") != sequence_track["trackId"])
         for track in config.get("tracks", []):
@@ -1567,6 +1322,7 @@ def build_v04_jbrowse_configs(
                 }] if annotation_asset else [],
                 "btedAbout": {
                     "kind": "reference", "assembly": assembly,
+                    "annotation_source": "NCBI", "annotation_type": "Gene annotation",
                     "reference": f"{species} · {assembly}", "reference_name": reference_name,
                     "reference_url": f"https://www.ncbi.nlm.nih.gov/datasets/genome/{quote(assembly)}/",
                     "explanation": "NCBI gene annotation.",
@@ -1674,7 +1430,7 @@ def validate_v04_jbrowse_configs(
             track_id = str(track["trackId"])
             if track_id not in default_ids:
                 raise StageError(f"{assembly}: endpoint track is not shown by default: {track_id}")
-            if "Experimental 3′ ends" not in track.get("category", []):
+            if "Experimental transcript 3′ ends" not in track.get("category", []):
                 raise StageError(f"{assembly}: endpoint track is not clearly categorized: {track_id}")
 
         for track in tracks:
@@ -1709,7 +1465,18 @@ def validate_v04_jbrowse_configs(
         raise StageError(f"JBrowse configs contain {signal_track_count} raw experimental BigWig tracks, expected {expected_signals}")
 
 
-def assemble_v04(
+def hide_unpublished_examples(site_root: Path) -> None:
+    """Omit draft examples from release pages while retaining local previews."""
+    path = site_root / "data-notes.html"
+    content = path.read_text(encoding="utf-8")
+    content = re.sub(r'<section id="examples">.*?</section>\s*', '', content, flags=re.S)
+    content = re.sub(r'<a href="#examples">.*?</a>', '', content)
+    content = content.replace('<h2>6. Downloads</h2>', '<h2>5. Downloads</h2>')
+    content = content.replace('<h2>7. Citation</h2>', '<h2>6. Citation</h2>')
+    path.write_text(content, encoding="utf-8", newline="\n")
+
+
+def assemble(
     mode: str,
     output: Path,
     jbrowse_dir: Path | None,
@@ -1799,9 +1566,12 @@ def assemble_v04(
             config = _read_config(config_path)
             config.setdefault("configuration", {})["theme"] = {
                 "palette": {
-                    "primary": {"main": "#343674"},
-                    "secondary": {"main": "#6660a9"},
-                    "tertiary": {"main": "#eeedf9"},
+                    "primary": {"main": "#1E4E79"},
+                    "secondary": {"main": "#475569"},
+                    "tertiary": {"main": "#EEF4FA"},
+                    "text": {"primary": "#0F172A", "secondary": "#64748B"},
+                    "background": {"default": "#F8FAFC", "paper": "#FFFFFF"},
+                    "divider": "#E2E8F0",
                 },
                 "typography": {
                     "fontFamily": '"Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif',
@@ -1819,9 +1589,20 @@ def assemble_v04(
                         renderer = display.setdefault("renderer", {"type": "SvgFeatureRenderer"})
                         renderer.setdefault("labels", {})["name"] = "jexl:btedAnnotationLabel(feature)"
                         renderer["mouseover"] = "jexl:btedAnnotationTooltip(feature)"
+            for track in config.get("tracks", []):
+                if track.get("metadata", {}).get("btedAbout", {}).get("kind") != "endpoint":
+                    continue
+                annotation = next((candidate for candidate in config.get("tracks", [])
+                    if candidate.get("metadata", {}).get("btedAbout", {}).get("kind") == "reference"
+                    and set(candidate.get("assemblyNames", [])) & set(track.get("assemblyNames", []))), None)
+                assembly = next((candidate for candidate in config.get("assemblies", [])
+                    if candidate.get("name") in track.get("assemblyNames", [])), None)
+                track["adapter"] = {"type": "BTEDPrimaryEndpointAdapter", "endpointAdapter": track["adapter"],
+                    "annotationAdapter": annotation["adapter"] if annotation else None,
+                    "sequenceAdapter": assembly.get("sequence", {}).get("adapter") if assembly else None}
             config["plugins"] = [{
                 "name": "BTEDTrackPlugin",
-                "esmUrl": "plugins/bted-track-plugin.js?v=46",
+                "esmUrl": "plugins/bted-track-plugin.js?v=78",
             }]
             config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         # The upstream package also contains v0.2 source configs with relative
@@ -1839,12 +1620,17 @@ def assemble_v04(
         refresh_checksums(package_root)
 
         copy_site_source(temp_stage)
+        shutil.copyfile(browser_objects_root / "endpoint-counts.json",
+                        temp_stage / "assets/experimental-endpoint-counts.json")
         v04_revision = normalize_v04_data_base_url(v04_base_url)[1] if v04_base_url else None
         write_data_release_json(temp_stage, assets, v04_revision, worker_fallback=mode == "worker")
         if not v04_base_url:
             copy_v04_local_assets(temp_stage, assets)
         computational_genomes = json.loads((REPO_ROOT / "data/registry/batter-browser.json").read_text(encoding="utf-8"))["genomes"] if mode == "worker" else ()
         build_v04_site(temp_stage, release_root, assets, browser_configs, track_ids, computational_genomes=computational_genomes, d1_metadata=mode == "worker")
+        hide_unpublished_examples(temp_stage)
+        from export_experimental_metadata import stage_metadata
+        stage_metadata(temp_stage / "assets")
         if mode == "worker":
             # build_collections immediately retires the aggregate genomes.html directory.
             # Do not bind its obsolete projection to the live D1 collection site.
@@ -2015,92 +1801,17 @@ def _publish_stage(stage_root: Path, output: Path) -> None:
     marker.write_text(json.dumps({"generated_by": "scripts/stage_site.py"}, indent=2) + "\n", encoding="utf-8")
 
 
-def assemble(
-    mode: str,
-    output: Path,
-    jbrowse_dir: Path | None,
-    archive: Path | None,
-    checksum_file: Path | None,
-    hf_data_base_url: str,
-) -> None:
-    hf_data_base_url, _revision = normalize_hf_data_base_url(hf_data_base_url)
-    check_output_path(output, jbrowse_dir)
-    if archive is not None:
-        if checksum_file is None:
-            raise StageError("--release-sha256-file is required with --release-archive")
-        verify_archive_sha256(archive, checksum_file)
-    else:
-        if checksum_file is not None:
-            raise StageError("--release-sha256-file only applies to --release-archive")
-
-    output = output.resolve()
-    output.parent.mkdir(parents=True, exist_ok=True)
-    temp_stage = _new_work_directory(output.parent, f"{output.name}.stage")
-    temp_bundle: Path | None = None
-    try:
-        temp_bundle = _new_work_directory(output.parent, "bted-jbrowse-release")
-        if archive is not None:
-            package_root = safe_extract_release(archive, temp_bundle)
-        else:
-            if jbrowse_dir is None or not jbrowse_dir.is_dir():
-                raise StageError("--jbrowse-dir must point to an unpacked JBrowse release package")
-            source_package = jbrowse_dir.resolve()
-            package_root = temp_bundle / PACKAGE_NAME
-            shutil.copytree(source_package, package_root, copy_function=shutil.copyfile)
-
-        # Check the downloaded v0.2 shell and heavy assets before replacing only
-        # its catalogue/config overlays with generated v0.3 endpoint tracks.
-        run_validator("validate_jbrowse_release.py", package_root, "--legacy-compact-baseline")
-        copy_site_source(temp_stage)
-        # Build complete download objects beside the temporary JBrowse package.
-        # Pages and Worker receive only links plus data-release.json; large data
-        # stays in the fixed Hugging Face release prefix.
-        version_downloads = temp_bundle / "hf-release" / RELEASE_VERSION
-        version_downloads.parent.mkdir(parents=True)
-        build_assembly_downloads(version_downloads)
-        copy_v03_download_tables(version_downloads)
-        apply_v03_jbrowse_configs(package_root, version_downloads, mode, hf_data_base_url)
-        refresh_checksums(package_root)
-        build_v03_site(
-            temp_stage,
-            version_downloads,
-            package_root,
-            studies_path=version_downloads / "studies",
-            hf_data_base_url=hf_data_base_url,
-        )
-
-        file_count, total_bytes = copy_worker_shell(package_root, temp_stage / "jbrowse")
-        if mode == "worker":
-            run_validator("validate-site.py", temp_stage)
-            print(f"PASS  Worker shell staged: {file_count} files, {total_bytes:,} bytes")
-        elif mode == "pages":
-            run_validator("validate-site.py", temp_stage)
-            print(f"PASS  Pages site staged at {output}")
-        else:
-            raise StageError(f"Unknown staging mode: {mode}")
-
-        _publish_stage(temp_stage, output)
-    finally:
-        if temp_stage.exists():
-            shutil.rmtree(temp_stage)
-        if temp_bundle is not None:
-            shutil.rmtree(temp_bundle)
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("pages", "worker"), required=True)
-    parser.add_argument("--data-version", choices=("v0.3.0", "v0.4.0"), default="v0.4.0")
+    parser.add_argument("--data-version", choices=("v0.4.0",), help=argparse.SUPPRESS)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--release-archive", type=Path, help="Versioned JBrowse release tar.gz")
     source.add_argument("--jbrowse-dir", type=Path, help="Local unpacked package fallback")
     parser.add_argument("--release-sha256-file", type=Path, help="Sidecar checksum for --release-archive")
     parser.add_argument("--output-dir", type=Path, help="Staging directory (default depends on --mode)")
-    parser.add_argument(
-        "--hf-data-base-url",
-        help="Legacy v0.3.0 fixed Hugging Face base URL (required with --data-version v0.3.0)",
-    )
-    parser.add_argument("--hf-v04-data-base-url", help="Fixed Hugging Face v0.4.0 resolve URL with a commit SHA")
+    parser.add_argument("--hf-data-base-url", help="Fixed scientific-data resolve URL with a commit SHA")
+    parser.add_argument("--hf-v04-data-base-url", dest="hf_data_base_url", help=argparse.SUPPRESS)
     parser.add_argument(
         "--release-root",
         type=Path,
@@ -2116,39 +1827,23 @@ def main() -> int:
     parser.add_argument(
         "--browser-objects-root",
         type=Path,
-        default=REPO_ROOT / "dist" / "v04-browser-objects",
+        default=REPO_ROOT / "dist" / "browser-objects",
         help="Local generated browser asset objects root",
     )
     args = parser.parse_args()
     default_output = "dist/pages-site" if args.mode == "pages" else "dist/worker-site"
     try:
-        if args.data_version == "v0.3.0":
-            if not args.hf_data_base_url:
-                raise StageError("--hf-data-base-url is required with --data-version v0.3.0")
-            assemble(
-                mode=args.mode,
-                output=args.output_dir or Path(default_output),
-                jbrowse_dir=args.jbrowse_dir.expanduser().resolve() if args.jbrowse_dir else None,
-                archive=args.release_archive.expanduser().resolve() if args.release_archive else None,
-                checksum_file=args.release_sha256_file.expanduser().resolve() if args.release_sha256_file else None,
-                hf_data_base_url=args.hf_data_base_url,
-            )
-        else:
-            if args.hf_data_base_url:
-                legacy_shared_base, _legacy_revision = normalize_hf_data_base_url(args.hf_data_base_url)
-                if legacy_shared_base != V03_SHARED_BASE_URL:
-                    raise StageError("v0.4.0 builds require the approved fixed v0.3.0 shared asset revision")
-            assemble_v04(
-                mode=args.mode,
-                output=args.output_dir or Path(default_output),
-                jbrowse_dir=args.jbrowse_dir.expanduser().resolve() if args.jbrowse_dir else None,
-                archive=args.release_archive.expanduser().resolve() if args.release_archive else None,
-                checksum_file=args.release_sha256_file.expanduser().resolve() if args.release_sha256_file else None,
-                release_root=args.release_root.expanduser().resolve(),
-                browser_assets_manifest=args.browser_assets_manifest.expanduser().resolve(),
-                browser_objects_root=args.browser_objects_root.expanduser().resolve(),
-                hf_v04_data_base_url=args.hf_v04_data_base_url,
-            )
+        assemble(
+            mode=args.mode,
+            output=args.output_dir or Path(default_output),
+            jbrowse_dir=args.jbrowse_dir.expanduser().resolve() if args.jbrowse_dir else None,
+            archive=args.release_archive.expanduser().resolve() if args.release_archive else None,
+            checksum_file=args.release_sha256_file.expanduser().resolve() if args.release_sha256_file else None,
+            release_root=args.release_root.expanduser().resolve(),
+            browser_assets_manifest=args.browser_assets_manifest.expanduser().resolve(),
+            browser_objects_root=args.browser_objects_root.expanduser().resolve(),
+            hf_v04_data_base_url=args.hf_data_base_url,
+        )
     except (StageError, SiteBuildError, OSError, ValueError, tarfile.TarError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
         message = str(exc)
         if os.environ.get("GITHUB_ACTIONS") == "true":

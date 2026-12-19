@@ -12,6 +12,7 @@ ALLOWED_TOP_LEVEL = {
     ".gitattributes",
     ".github",
     ".gitignore",
+    "AGENTS.md",
     "CONTRIBUTING.md",
     "README.md",
     "bted_pipeline",
@@ -27,7 +28,7 @@ ALLOWED_TOP_LEVEL = {
 REQUIRED_PATHS = {
     "README.md",
     "CONTRIBUTING.md",
-    "docs/releases/v0.4.0.md",
+    "docs/experimental-files.md",
     "docs/SOURCES.md",
     "docs/deployment.md",
     "docs/ARCHITECTURE.md",
@@ -151,6 +152,11 @@ def main() -> int:
             "scripts/stage_pages.py", "scripts/build_v0_2_site.py",
             "scripts/build_v0_2_release.py", "scripts/validate_bted_v0_2.py",
             "scripts/build_release_archives.py", "scripts/audit_v0_2_priority_sources.py",
+            "scripts/build_v0_3_site.py", "scripts/build_v0_3_release.py",
+            "scripts/validate_bted_v0_3.py", "scripts/build_assembly_downloads.py",
+            "scripts/import_hf_metadata_d1.py", "scripts/audit_v03_remote_assets.py",
+            "scripts/apply_v03_remote_asset_audit.py", "scripts/prepare_v03_public_asset_objects.py",
+            "scripts/bted_release_common.py",
             "scripts/audit_v0_2_external_links.py", "site/records", "site/assemblies",
             "site/data/catalog.json", "site/data/assemblies.json",
         )

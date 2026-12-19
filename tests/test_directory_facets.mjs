@@ -94,6 +94,22 @@ test('taxonomy menus follow parents and other filters without trapping parent ch
   assert.deepEqual(species.facets.species, ['Species O1']);
 });
 
+test('annotation-first GEM sorting spans pages without hiding unannotated rows', async () => {
+  const ids = data => data.rows.map(row => row.batter[0]);
+  const first = await query({ sort: 'annotation', page_size: '3' });
+  const second = await query({ sort: 'annotation', page_size: '3', page: '2' });
+  assert.equal(first.total, 6);
+  assert.deepEqual([...ids(first), ...ids(second)], [0,2,1,3,4,5].map(n => `GCF_TEST${n}.1`));
+  const reversed = await query({ sort: 'annotation', direction: 'desc' });
+  assert.deepEqual(ids(reversed), [1,3,4,5,0,2].map(n => `GCF_TEST${n}.1`));
+  assert.deepEqual(ids(await query({ sort: 'annotation', source: 'IMG' })), [0,1,5].map(n => `GCF_TEST${n}.1`));
+  assert.deepEqual(ids(await query({ sort: 'annotation', annotation: 'Missing' })), [1,3,4,5].map(n => `GCF_TEST${n}.1`));
+  assert.deepEqual(ids(await query({ sort: 'accession' })), [0,1,2,3,4,5].map(n => `GCF_TEST${n}.1`));
+  const reads = queries.filter(q => q.sql.includes('INDEXED BY directory_accession'));
+  assert(reads.length > 0);
+  assert(reads.every(q => q.sql.includes('annotation=?') && /LIMIT \d+ OFFSET \?/.test(q.sql)));
+});
+
 test('search constrains menu values and impossible combinations report zero consistently', async () => {
   assert.equal((await query({ q: '!!!' })).total, 6);
   const beta = await query({ q: 'beta' });
@@ -126,7 +142,7 @@ test('complete small D1 pages filter locally with the same linked facets, search
   for(const params of [{},{q:'beta'},{q:'!!!'},{source:'IMG'},{source:'GEM',dataset:'experimental'},
     {phylum:'Z9',class:'C1'},{source:'IMG',annotation:'Available'},{sort:'organism',direction:'asc'},
     {q:'alpha',sort:'predictions',direction:'desc'},{dataset:'prediction',phylum:'Z9'}]){
-    const scope={taxonomy:ranks.map(rank=>({dataset:{taxonomyRank:rank}})),sortField:params.sort||'endpoints',direction:params.direction||'desc'};
+    const scope={taxonomy:ranks.map(rank=>({dataset:{taxonomyRank:rank}})),sortField:params.sort||'accession',direction:params.direction||'asc',pageSize:25};
     runInNewContext(fn+';globalThis.filter=filterExperimental;',scope);
     const actual=JSON.parse(JSON.stringify(scope.filter(initial,new URL('https://test/?'+new URLSearchParams(params)))));
     const expected=await query(params);
@@ -135,7 +151,25 @@ test('complete small D1 pages filter locally with the same linked facets, search
   }
 });
 
-test('retired-index upgrade preserves directory rows, search and the default predictions plan', () => {
+test('rows-only search and pagination skip menu aggregates and share the scoped count', async () => {
+  const before = queries.length;
+  const preview = await query({q: 'auxiliary', page_size: '3', facets: '0'});
+  assert.equal(preview.total, 1); assert.equal(preview.rows.length, 1);
+  assert.deepEqual(preview.facets, {});
+  const fresh = queries.slice(before);
+  assert.equal(fresh.filter(q => /COUNT\(\*\)/.test(q.sql)).length, 1);
+  assert(!fresh.some(q => /json_group_array|GROUP BY \+phylum/.test(q.sql)));
+  const after = queries.length;
+  await query({q: 'auxiliary', facets: '0', sort: 'size', direction: 'desc'});
+  assert(!queries.slice(after).some(q => /COUNT\(\*\)|json_group_array|GROUP BY \+phylum/.test(q.sql)));
+  const full = await query({q: 'GCF_TEST', source: 'IMG'});
+  const countBefore = queries.filter(q => /COUNT\(\*\)/.test(q.sql)).length;
+  const rows = await query({q: 'GCF_TEST', source: 'IMG', facets: '0'});
+  assert.equal(rows.total, full.total);
+  assert.equal(queries.filter(q => /COUNT\(\*\)/.test(q.sql)).length, countBefore);
+});
+
+test('retired-index upgrade preserves directory rows, search and indexed accession/prediction plans', () => {
   const schema = readFileSync(new URL('../database/migrations/0005_genome_directory.sql', import.meta.url), 'utf8');
   const apply = readFileSync(new URL('../database/migrations/0011_retire_directory_sorts.sql', import.meta.url), 'utf8');
   const retired = ['directory_predictions_asc', 'directory_training', 'directory_training_asc'];
@@ -156,6 +190,12 @@ test('retired-index upgrade preserves directory rows, search and the default pre
   const plan = db.prepare('EXPLAIN QUERY PLAN SELECT * FROM hf_directory_genomes WHERE version=? ORDER BY predictions DESC,accession_key ASC LIMIT 25').all(storage);
   assert(plan.some(row => row.detail.includes('directory_predictions')));
   assert(!plan.some(row => row.detail.includes('TEMP B-TREE')));
+  const accessionPlan=db.prepare('EXPLAIN QUERY PLAN SELECT * FROM hf_directory_genomes WHERE version=? ORDER BY accession_key ASC LIMIT 25').all(storage);
+  assert(accessionPlan.some(row=>row.detail.includes('directory_accession')));
+  assert(!accessionPlan.some(row=>row.detail.includes('TEMP B-TREE')));
+  const idPlan=db.prepare('EXPLAIN QUERY PLAN SELECT * FROM hf_directory_genomes WHERE version=? ORDER BY genome_id ASC LIMIT 25').all(storage);
+  assert(idPlan.some(row=>row.detail.includes('sqlite_autoindex_hf_directory_genomes')));
+  assert(!idPlan.some(row=>row.detail.includes('TEMP B-TREE')));
 });
 
 test('sequencing filters paginate without duplicate genomes when several sources share a method', async () => {
@@ -192,6 +232,87 @@ test('sequencing filters paginate without duplicate genomes when several sources
     assert.deepEqual(first.rows[0].sequencingTechnologies,['Rend-seq','Term-seq']);
     const rend=await get(2,'Rend-seq');assert.equal(rend.page,1);assert.equal(rend.total,1);
     assert.deepEqual(rend.rows.map(r=>r.batter[0]),[ids[0]]);
+    const response = await worker.fetch(new Request(`https://bted.test/api/collections/experimental/directory?v=${version}&page_size=100`), env);
+    assert.equal(response.status, 200);
+    const complete = await response.json();
+    assert.equal(complete.rows.length, 31); assert.equal(complete.page_size, 100);
+    const client = readFileSync(new URL('../site/assets/genome-index.js', import.meta.url), 'utf8');
+    const fn = client.slice(client.indexOf('function filterExperimental('), client.indexOf('    function restoreMenu('));
+    const context = {taxonomy:['phylum','class','order','family','genus','species'].map(rank=>({dataset:{taxonomyRank:rank}})),sortField:'accession',direction:'asc',pageSize:25};
+    runInNewContext(fn+';globalThis.filter=filterExperimental;', context);
+    for (const page of [1,2,2492]) {
+      const actual = JSON.parse(JSON.stringify(context.filter(complete, new URL(`https://test/?page=${page}&assay=Term-seq`))));
+      const expected = await get(page);
+      assert.deepEqual(actual.rows.map(r=>r.batter[0]), expected.rows.map(r=>r.batter[0]));
+      assert.equal(actual.total, expected.total); assert.equal(actual.page, expected.page);
+      assert.deepEqual(actual.facets, expected.facets);
+    }
+  } finally {fixture.close();}
+});
+
+test('experimental views include only active mapped records before filtering, sorting and paging', async () => {
+  const fixture = new DatabaseSync(':memory:');
+  try {
+    for (const name of ['0005_genome_directory', '0009_collections', '0010_taxonomy_records', '0016_reference_projections']) {
+      fixture.exec(readFileSync(new URL(`../database/migrations/${name}.sql`, import.meta.url), 'utf8'));
+    }
+    fixture.exec(`CREATE TABLE sources(assembly_accession TEXT,release_version TEXT,release_status TEXT,record_count INTEGER,assay_family TEXT);
+      CREATE TABLE tracks(assembly_accession TEXT,release_version TEXT,is_public INTEGER,metadata_json TEXT);
+      CREATE TABLE bted_experimental_v05_sources(assembly_accession TEXT,assay TEXT,pmid TEXT,record_count INTEGER)`);
+    const totals = {total:6,sources:['S'],phyla:['P'],counts:{phylum:{P:6},dataset:{experimental:5}}};
+    fixture.prepare('INSERT INTO hf_directory_releases VALUES(?,?,?,?,?)').run(version,revision,'original',JSON.stringify(totals),'ready');
+    fixture.prepare('INSERT INTO bted_collections VALUES(?,?,?,?,?,?,?,?,?)').run('experimental',version,'Experimental','NCBI','','6',0,'ncbi','');
+    for (const [id,n] of Object.entries({A:0,B:6,C:3,D:1,E:6,F:5})) {
+      fixture.prepare(`INSERT INTO hf_directory_genomes(version,genome_id,accession_key,organism_key,organism,source,genome_type,annotation,endpoints,predictions,training,phylum,class,"order",family,genus,species,search_text)
+        VALUES(?,?,?,?,?,'S','isolate','Available',?,0,0,'P','','','','','',?)`).run(version,id,id,id,id,n,id);
+      fixture.prepare(`INSERT INTO bted_taxonomy_records(version,genome_id,system,taxonomy_version,status,match_method,source_url,retrieved_at,evidence_json)
+        VALUES(?,?,'ncbi','','verified','exact_assembly','','','{}')`).run(version,id);
+      if (n) fixture.prepare("INSERT INTO sources VALUES(?,'v0.4.0','published_standardized',?,'Term-seq')").run(id,n);
+    }
+    fixture.exec(`ALTER TABLE sources ADD COLUMN publication_pmid TEXT;
+      UPDATE sources SET publication_pmid='22554433' WHERE assembly_accession='B';
+      INSERT INTO bted_experimental_v05_sources VALUES('C','Term-seq','33775544',1)`);
+    const project = (src, dst, groups, active = 1) => fixture.prepare('INSERT INTO bted_reference_projections VALUES(?,?,?,?)')
+      .run(src,dst,JSON.stringify({groups}),active);
+    project('E','A',[{record_count:4,unique_count:3,assay:'SEnd-seq',pmid:'12345678'}]);
+    project('F','A',[{record_count:2,assay:'SEnd-seq',pmid:'98765432'}, {record_count:1,assay:'Rend-seq',pmid:'99999999'}]);
+    project('D','B',[{record_count:1,assay:'Unused',pmid:'11111111'}],0);
+    const env = {BTED_REFERENCE_PROJECTIONS:'on',BTED_EXPERIMENTAL_V05:'on',BTED_DB:{prepare:sql=>({bind:(...args)=>({
+      first:async()=>fixture.prepare(sql).get(...args),all:async()=>({results:fixture.prepare(sql).all(...args)})
+    })})}};
+    const get = async (params = {}) => {
+      const url = new URL('https://test/api/collections/experimental/directory');
+      url.search = new URLSearchParams({v:version,...params});
+      const response = await worker.fetch(new Request(url),env);
+      assert.equal(response.status,200);
+      return response.json();
+    };
+    const unified = await get({reference_status:'unified',page_size:100});
+    const [a,b] = unified.rows;
+    assert.equal(unified.total,4);
+    assert.equal(a.dataset.nativeEndpoints,'0');
+    assert.equal(a.dataset.projectedEndpoints,'7');
+    assert.equal(a.dataset.sortEndpoints,'7');
+    assert.equal(a.filterData.endpoints,7);
+    assert.deepEqual(a.sequencingTechnologies,['Rend-seq','SEnd-seq']);
+    assert.equal(b.dataset.sortEndpoints,'6');
+    assert.deepEqual(unified.facets.assay,['Rend-seq','SEnd-seq','Term-seq']);
+    assert.equal((await get({dataset:'experimental'})).total,6);
+    assert.equal((await get({reference_status:'original',assay:'SEnd-seq'})).total,0);
+    assert.equal((await get({reference_status:'original'})).rows.reduce((n,r)=>n+r.filterData.endpoints,0),11);
+    const js = readFileSync(new URL('../site/assets/genome-index.js',import.meta.url),'utf8');
+    const client = {taxonomy:[],sortField:'endpoints',pageSize:3};
+    runInNewContext(js.slice(js.indexOf('function filterExperimental('),js.indexOf('    function restoreMenu(')),client);
+    for (const [params,ids] of [[{},['A','B','C']],[{page:2},['D']],[{direction:'asc'},['D','C','B']],
+      [{assay:'SEnd-seq'},['A']],[{q:'12345678',facets:0},['A']],[{q:'22554433',assay:'Term-seq'},['B']],[{q:'33775544'},['C']],[{phylum:'P',dataset:'experimental'},['A','B','C']]]) {
+      const options = {reference_status:'unified',sort:'endpoints',page_size:3,direction:'desc',...params};
+      client.direction=options.direction;
+      const local=client.filterExperimental(unified,new URL('https://test/?'+new URLSearchParams(options)));
+      const server=await get(options);
+      for (const result of [local,server]) assert.deepEqual(Array.from(result.rows,r=>r.batter[0]),ids);
+      assert.equal(local.total,server.total);
+      if (params.facets!==0) assert.deepEqual(Array.from(local.facets.assay),server.facets.assay);
+    }
   } finally {fixture.close();}
 });
 

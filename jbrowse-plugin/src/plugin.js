@@ -32,6 +32,225 @@ export function selectLocalTrackFiles(files) {
   return { track, index: indexes[0] };
 }
 
+// JBrowse coordinates are zero-based, half-open; distances below are in bases.
+export const PRIMARY_FILTER = "get(feature,'bted_primary_class')!='non-primary'";
+export const PRIMARY_DEFINITION = 'Primary termination site: an experimental transcript 3′ end 1–128 nt downstream of a CDS on the same strand.';
+
+function attrValues(feature, key) {
+  const raw = feature?.[key] ?? feature?.attributes?.[key];
+  if (raw === undefined || raw === null) return [];
+  return Array.isArray(raw) ? raw : [raw];
+}
+
+function isPseudoFeature(feature) {
+  if (feature?.type === 'pseudogene') return true;
+  if (attrValues(feature, 'pseudo').some(v => v === true || String(v).trim().toLowerCase() === 'true')) return true;
+  if (attrValues(feature, 'gene_biotype').some(v => String(v).trim().toLowerCase() === 'pseudogene')) return true;
+  return false;
+}
+
+export function cdsBoundaryIndex(features) {
+  const references = new Map();
+  const pseudogeneIds = new Set();
+  function visit(feature, inPseudogene = false) {
+    const ref = feature.refName;
+    if (!references.has(ref)) references.set(ref, { plus: [], minus: [], cds: new Map() });
+    const entry = references.get(ref);
+    if (feature.type === 'region' && String(feature.is_circular).toLowerCase() === 'true') entry.length = feature.end;
+    const pseudo = inPseudogene || isPseudoFeature(feature);
+    if (pseudo) {
+      for (const id of [feature.id, feature.uniqueId]) {
+        if (id) pseudogeneIds.add(String(id));
+      }
+    }
+    const strand = feature.strand === '+' ? 1 : feature.strand === '-' ? -1 : feature.strand;
+    if (feature.type === 'CDS' && [1, -1].includes(strand) && !pseudo) {
+      // A multipart CDS has one terminal boundary, not one boundary per segment.
+      const key = `${strand}:${feature.id || feature.uniqueId || `${feature.start}:${feature.end}`}`;
+      const parents = attrValues(feature, 'parent').concat(attrValues(feature, 'Parent')).flatMap(v => String(v).split(',')).map(v => v.trim()).filter(Boolean);
+      const cds = entry.cds.get(key);
+      entry.cds.set(key, { strand, start: Math.min(cds?.start ?? feature.start, feature.start),
+        end: Math.max(cds?.end ?? feature.end, feature.end),
+        parents: [...new Set([...(cds?.parents || []), ...parents])] });
+    }
+    for (const child of feature.subfeatures || []) visit(child, pseudo);
+  }
+  for (const feature of features) visit(feature, false);
+  for (const entry of references.values()) {
+    for (const cds of entry.cds.values()) {
+      if (cds.parents.some(parent => pseudogeneIds.has(parent))) continue;
+      const boundary = cds.strand === 1 ? cds.end : cds.start + 1;
+      (cds.strand === 1 ? entry.plus : entry.minus).push(entry.length ? (boundary - 1) % entry.length + 1 : boundary);
+    }
+    entry.plus.sort((a, b) => a - b);
+    entry.minus.sort((a, b) => a - b);
+    delete entry.cds;
+  }
+  return references;
+}
+
+export function classifyPrimaryEndpoint(feature, index) {
+  const strand = feature.strand === '+' ? 1 : feature.strand === '-' ? -1 : feature.strand;
+  const prediction = feature.type === 'predicted_terminator_region';
+  const entry = index?.get(feature.refName);
+  if (!entry || !entry.plus.length && !entry.minus.length) {
+    return { bted_primary_class: 'unclassified', bted_missing_cds: true };
+  }
+  if (![1, -1].includes(strand) || !(feature.end > feature.start) || (!prediction && feature.end - feature.start !== 1)) {
+    return { bted_primary_class: 'unclassified' };
+  }
+  const boundaries = strand === 1 ? entry.plus : entry.minus;
+  const position = prediction && strand === 1 ? feature.end : feature.start + 1;
+  let low = 0, high = boundaries.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (strand === 1 ? boundaries[mid] < position : boundaries[mid] <= position) low = mid + 1;
+    else high = mid;
+  }
+  let boundary = boundaries[strand === 1 ? low - 1 : low];
+  if (boundary === undefined && entry?.length && boundaries.length) {
+    boundary = strand === 1 ? boundaries.at(-1) - entry.length : boundaries[0] + entry.length;
+  }
+  const distance = strand === 1 ? position - boundary : boundary - position;
+  return distance >= 1 && distance <= 128
+    ? { bted_primary_class: 'primary', bted_cds_distance: distance }
+    : { bted_primary_class: 'non-primary' };
+}
+
+// Reuse the registered annotation and endpoint adapters, including their caches.
+// Inputs have already been projected to the same target assembly by the server.
+export function combineEnds(batches) {
+  const sites = new Map();
+  for (const { input, features } of batches) for (const f of features) {
+    const strand = f.strand === '+' ? 1 : f.strand === '-' ? -1 : f.strand;
+    if (![1, -1].includes(strand) || f.end !== f.start + 1) continue;
+    const key = `combined:${f.refName}:${f.start}:${strand}`;
+    if (!sites.has(key)) sites.set(key, { uniqueId: key, refName: f.refName, start: f.start,
+      end: f.end, strand, source: 'BTED', type: 'terminator_endpoint', support: new Map() });
+    const { support } = sites.get(key);
+    if (!support.has(input.study)) support.set(input.study, { study: input.study, methods: [], records: [] });
+    const entry = support.get(input.study);
+    if (input.doi) entry.doi = input.doi;
+    if (input.pmid) entry.pmid = input.pmid;
+    if (input.method && !entry.methods.includes(input.method)) entry.methods.push(input.method);
+    entry.records.push({ assembly: input.origin, sources: input.sources, id: f.id || f.uniqueId });
+  }
+  return Array.from(sites.values(), site => ({ ...site, support: [...site.support.values()] }))
+    .sort((a, b) => a.start - b.start || b.strand - a.strand);
+}
+
+export function combinedText(features, format) {
+  const rows = format === 'bed' ? [] : ['##gff-version 3'];
+  for (const feature of features) {
+    const { refName, start, end, strand, support, uniqueId } = feature.toJSON();
+    const sign = strand === 1 ? '+' : '-';
+    if (format === 'bed') rows.push([refName, start, end, uniqueId, 0, sign].join('\t'));
+    else rows.push([refName, 'BTED', 'terminator_endpoint', end, end, '.', sign, '.',
+      `ID=${encodeURIComponent(uniqueId)};supporting_studies=${support.length};provenance=${encodeURIComponent(JSON.stringify(support))}`].join('\t'));
+  }
+  return rows.join('\n') + (rows.length ? '\n' : '');
+}
+
+export function primaryEndpointAdapterType(pluginManager) {
+  const { AdapterType } = pluginManager.jbrequire('@jbrowse/core/pluggableElementTypes');
+  const { ConfigurationSchema } = pluginManager.jbrequire('@jbrowse/core/configuration');
+  const { BaseFeatureDataAdapter } = pluginManager.jbrequire('@jbrowse/core/data_adapters/BaseAdapter');
+  const { ObservableCreate } = pluginManager.jbrequire('@jbrowse/core/util/rxjs');
+  function collect(adapter, region, options) {
+    return new Promise((resolve, reject) => {
+      const features = [];
+      adapter.getFeatures(region, options).subscribe({ next: feature => features.push(feature.toJSON()),
+        error: reject, complete: () => resolve(features) });
+    });
+  }
+  class PrimaryEndpointAdapter extends BaseFeatureDataAdapter {
+    indexes = new Map();
+    async adapters() {
+      const source = this.getConf('endpointAdapter');
+      const endpoints = source.inputs ? await Promise.all(source.inputs.map(async input => ({
+        input, adapter: (await this.getSubAdapter(input.adapter)).dataAdapter,
+      }))) : (await this.getSubAdapter(source)).dataAdapter;
+      const config = this.getConf('annotationAdapter');
+      const annotation = config ? (await this.getSubAdapter(config)).dataAdapter : null;
+      const sequenceConfig = this.getConf('sequenceAdapter');
+      const sequence = sequenceConfig ? (await this.getSubAdapter(sequenceConfig)).dataAdapter : null;
+      return { endpoints, annotation, sequence };
+    }
+    async getRefNames(options) {
+      const { endpoints } = await this.adapters();
+      if (!Array.isArray(endpoints)) {
+        const names = await endpoints.getRefNames(options);
+        const aliases = Object.entries(this.getConf('referenceMap') || {});
+        return names.map(name => aliases.find(([, source]) => source === name)?.[0] || name);
+      }
+      const refs = await Promise.all(endpoints.map(({ adapter }) => adapter.getRefNames(options)));
+      return [...new Set(refs.flat())];
+    }
+    getFeatures(region, options = {}) {
+      return ObservableCreate(async observer => {
+        const { endpoints, annotation, sequence } = await this.adapters();
+        let index;
+        if (annotation && sequence && (await annotation.getRefNames(options)).includes(region.refName)) {
+          if (!this.indexes.has(region.refName)) {
+            // Index the complete contig once: an empty viewport cannot tell us
+            // whether CDS annotations are unavailable or simply far away.
+            const pending = (async () => {
+              const reference = (await sequence.getRegions(options)).find(ref => ref.refName === region.refName);
+              if (!reference) return undefined;
+              return cdsBoundaryIndex(await collect(annotation, { ...region, ...reference }, options));
+            })();
+            this.indexes.set(region.refName, pending);
+            pending.catch(() => this.indexes.delete(region.refName));
+          }
+          index = await this.indexes.get(region.refName);
+        }
+        if (observer.closed) return;
+        if (Array.isArray(endpoints)) {
+          const batches = await Promise.all(endpoints.map(async ({ input, adapter }) => ({ input,
+            features: (await adapter.getRefNames(options)).includes(region.refName)
+              ? await collect(adapter, region, options) : [],
+          })));
+          for (const site of combineEnds(batches)) {
+            if (observer.closed) return;
+            const data = { ...site, ...classifyPrimaryEndpoint(site, index) };
+            observer.next({ id: () => data.uniqueId, get: key => data[key], toJSON: () => data,
+              tags: () => Object.keys(data), children: () => undefined, parent: () => undefined });
+          }
+          observer.complete();
+          return;
+        }
+        const source = this.getConf('referenceMap')?.[region.refName];
+        const seen = this.getConf('deduplicateSites') ? new Set() : null;
+        const subscription = endpoints.getFeatures(source ? { ...region, refName: source } : region, options).subscribe({
+          next(feature) {
+            const data = feature.toJSON();
+            if (seen) {
+              const key = JSON.stringify([data.refName, data.start, data.end, data.strand]);
+              if (seen.has(key)) return;
+              seen.add(key);
+            }
+            const classification = classifyPrimaryEndpoint(source ? { ...data, refName: region.refName } : data, index);
+            if (source) classification.refName = region.refName;
+            const classified = Object.create(feature);
+            classified.get = key => key in classification ? classification[key] : feature.get(key);
+            classified.toJSON = () => ({ ...feature.toJSON(), ...classification });
+            observer.next(classified);
+          }, error: error => observer.error(error), complete: () => observer.complete(),
+        });
+        observer.add(subscription);
+      });
+    }
+  }
+  return new AdapterType({ name: 'BTEDPrimaryEndpointAdapter',
+    configSchema: ConfigurationSchema('BTEDPrimaryEndpointAdapter', {
+      endpointAdapter: { type: 'frozen', defaultValue: {} },
+      deduplicateSites: { type: 'boolean', defaultValue: false },
+      referenceMap: { type: 'frozen', defaultValue: {} },
+      annotationAdapter: { type: 'frozen', defaultValue: null },
+      sequenceAdapter: { type: 'frozen', defaultValue: null },
+    }, { explicitlyTyped: true }), AdapterClass: PrimaryEndpointAdapter });
+}
+
 // Preserve the native callbacks; only offer controls that match the data.
 export function compactFeatureMenu(items, display, kind) {
   const strandFilters = ["jexl:get(feature,'strand')==1 || get(feature,'strand')=='+'",
@@ -48,7 +267,9 @@ export function compactFeatureMenu(items, display, kind) {
       ...item.subMenu.filter(child => child.label !== 'Edit filters...' &&
         (kind === 'reference' || child.label !== 'Show only genes')),
       ...[['augmentation', 'Show sequence context windows', "jexl:get(feature,'type')!='training_sequence_window' && get(feature,'type')!='rfam_training_window'"],
-        ['reference', 'Show reference-region annotations', "jexl:get(feature,'type')!='region'"]]
+        ['reference', 'Show reference-region annotations', "jexl:get(feature,'type')!='region'"],
+        ['prediction', 'Show non-primary predictions', 'jexl:' + PRIMARY_FILTER],
+        ['endpoint', 'Show non-primary sites', 'jexl:' + PRIMARY_FILTER]]
         .filter(([trackKind]) => trackKind === kind).map(([, label, exclude]) => ({
           label, type: 'checkbox', checked: !filters.includes(exclude),
           onClick: () => display.setJexlFilters(filters.includes(exclude)
@@ -71,14 +292,13 @@ export function compactFeatureMenu(items, display, kind) {
 const SCIENTIFIC_KINDS = ['reference', 'endpoint', 'prediction', 'augmentation'];
 const FEATURE_TITLES = {
   terminator_endpoint: 'Transcript 3′ end', RNA_3prime_end: 'Transcript 3′ end',
-  predicted_terminator_region: 'Predicted terminator region', augmented_terminator_span: 'OTU-derived terminator region',
-  rfam_training_span: 'Rfam-derived region', training_sequence_window: 'Sequence context window',
+  predicted_terminator_region: 'Predicted terminator', augmented_terminator_span: 'Putative terminator (OTU-derived)',
+  rfam_training_span: 'Putative terminator (Rfam-derived)', training_sequence_window: 'Sequence context window',
   rfam_training_window: 'Sequence context window',
 };
 
 function annotationName(feature) {
-  return feature.gene || feature.locus_tag || feature.protein_id ||
-    (feature.name && feature.name !== feature.id && !/^(?:gene-|cds-|rna-|BTED_|BATTER_|ANONYMOUS$)/i.test(feature.name) ? feature.name : '');
+  return feature.name || feature.gene || feature.locus_tag || feature.protein_id;
 }
 
 function annotationDetails(feature) {
@@ -110,9 +330,15 @@ export function scientificFeatureDetails(feature, kind, study) {
   if (kind === 'reference') return annotationDetails(feature);
   const { uniqueId, refName, start, end, strand, associated_gene_or_locus: gene } = feature;
   const details = { uniqueId, refName, start, end, strand,
-    type: FEATURE_TITLES[feature.type] || ({ endpoint: 'Transcript 3′ end', prediction: 'Predicted terminator region', augmentation: 'Augmented terminator region' })[kind] };
+    type: FEATURE_TITLES[feature.type] || ({ endpoint: 'Transcript 3′ end', prediction: 'Predicted terminator', augmentation: 'Putative terminator' })[kind] };
   details.__jbrowsefmt = { type: null };
-  if (kind === 'endpoint' && study) details.Publication = study.match(/PMID \d+/)?.[0] || study;
+  if (kind === 'endpoint' && feature.bted_cds_distance != null) {
+    details['Distance downstream of CDS (nt)'] = feature.bted_cds_distance;
+  }
+  if (kind === 'endpoint' && Array.isArray(feature.support)) {
+    details['Supporting studies'] = feature.support.length;
+    details['Sequencing methods'] = [...new Set(feature.support.flatMap(s => s.methods))].join(', ');
+  } else if (kind === 'endpoint' && study) details.Publication = study.match(/PMID \d+/)?.[0] || study;
   if (gene && !['NA', 'N/A', '-', '.'].includes(String(gene).trim())) details.Gene = gene;
   if (kind === 'prediction') {
     if (feature.score != null) details['Prediction score'] = feature.score;
@@ -132,14 +358,14 @@ export function scientificFeatureDetails(feature, kind, study) {
 }
 
 export function annotationFeatureLabel(feature) {
-  return annotationName(Object.fromEntries(['gene', 'locus_tag', 'protein_id', 'name', 'id'].map(key => [key, feature.get(key)]))) ||
-    `${feature.get('type') || 'Feature'} · ${feature.get('refName')}:${(Number(feature.get('start')) + 1).toLocaleString('en-US')}–${Number(feature.get('end')).toLocaleString('en-US')}`;
+  // Match JBrowse's default name label; annotation identifiers remain in details.
+  return feature.get('name') || feature.get('id');
 }
 
 export function annotationFeatureTooltip(feature) {
   const name = annotationFeatureLabel(feature);
-  const product = feature.get('product');
-  return product ? `${name} · ${product}` : name;
+  const locus = feature.get('locus_tag');
+  return [name, locus !== name ? locus : null, feature.get('product')].filter(Boolean).join(' · ');
 }
 
 export function scientificFeatureLabel(feature) {
@@ -175,7 +401,12 @@ async function fetchRegisteredBtedAsset(input, init = {}) {
     || /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/([0-9a-f]{40})\/v0\.5\.0\/batter\/batches\/(\d{3})\/genomes\/([A-Za-z0-9_.-]+)\/([^/]+)$/.exec(url);
   const recovered = /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/([0-9a-f]{40})\/v0\.5\.1\/annotation-recovery\/2026-10-14\/genomes\/([A-Za-z0-9_.-]+)\/(genes\.gff3)$/.exec(url)
     || /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/([0-9a-f]{40})\/v0\.5\.0\/genomes\/batter-\d{3}\/([A-Za-z0-9_.-]+)\/annotations\/recovered\/(genes\.gff3)$/.exec(url);
-  if ((!match && !batter && !recovered) || !['GET', 'HEAD'].includes(method)) return nativeFetch(input, init);
+  if (!['GET', 'HEAD'].includes(method)) return nativeFetch(input, init);
+  // New DOI/source layouts need the same HF request policy without claiming a
+  // legacy fallback registration. Range, abort and caller cache options survive.
+  if (!match && !batter && !recovered) return nativeFetch(input,
+    /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/[0-9a-f]{40}\/v0\.[345]\.0\//.test(url)
+      ? { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' } : init);
   const signal = init.signal || (input instanceof Request ? input.signal : undefined);
   let originalError;
   if (!backupAssets.has(url)) {
@@ -195,7 +426,7 @@ async function fetchRegisteredBtedAsset(input, init = {}) {
       if (!batterManifests.has(key)) {
         const query = batter ? `?revision=${batter[1]}` : '';
         const promise = nativeFetch(`${globalThis.location.origin}/api/batter/${encodeURIComponent(genome)}${query}`, { signal, cache: 'no-cache' }).then(response => {
-          if (!response.ok) throw new Error('Augmentation metadata unavailable.');
+          if (!response.ok) throw new Error('Putative terminator metadata unavailable.');
           return response.json();
         });
         batterManifests.set(key, promise);
@@ -209,7 +440,7 @@ async function fetchRegisteredBtedAsset(input, init = {}) {
           !asset.fallback_url?.startsWith(`/api/batter/${encodeURIComponent(genome)}/files/`)) throw new Error('No matching augmentation backup.');
       const backupRequest = new Request(new URL(asset.fallback_url, `${globalThis.location.origin}/`), input instanceof Request ? input : init);
       const response = await nativeFetch(backupRequest, init);
-      if (!response.ok || response.headers.get('x-bted-sha256') !== asset.sha256 || response.headers.get('x-bted-revision') !== metadata.revision) throw new Error('Augmentation backup mismatched.');
+      if (!response.ok || response.headers.get('x-bted-sha256') !== asset.sha256 || response.headers.get('x-bted-revision') !== metadata.revision) throw new Error('Putative terminator backup mismatched.');
       backupAssets.add(url);
       return response;
     }
@@ -380,9 +611,10 @@ export function augmentationColor(feature) {
 export function isBtedScientificFeature(feature) {
   const source = feature.get('source') || '';
   const type = feature.get('type');
+  if (type === 'predicted_terminator_region' && /^RNIE(?:,|%2C)batter$/i.test(source)) return true;
   if (type === 'RNA_3prime_end' && /^(?:R\d{2}|N\d{2})_/.test(source)) return true;
   return /^(?:BATTER|BTED)(?:[_-]|$)/.test(source) &&
-    ['terminator_endpoint', 'augmented_terminator_span', 'rfam_training_span',
+    ['terminator_endpoint', 'RNA_3prime_end', 'augmented_terminator_span', 'rfam_training_span',
       'predicted_terminator_region', 'training_sequence_window', 'rfam_training_window'].includes(type);
 }
 
@@ -416,30 +648,43 @@ export function drawBtedScientificFeature({ ctx, feature, featureLayout: box, re
     return;
   }
   const endpoint = type === 'terminator_endpoint' || type === 'RNA_3prime_end';
-  // Single-base endpoints anchor at the base center; region flags anchor at the original 3′ boundary.
+  // Single-base endpoints anchor at the base center; interval arrows anchor at the 3′ boundary.
   const anchor = endpoint ? left + box.width / 2 : direction > 0 ? right : left;
+  const drawMarker = (x, y) => {
+    const category = feature.get('bted_primary_class');
+    if (category === 'non-primary' || category === 'unclassified') {
+      ctx.stroke();
+      if (category === 'unclassified') ctx.fillRect(x - 1, y - 1, 2, 2);
+    } else ctx.fill();
+  };
   if (direction) {
-    // Like RAPPTOR, attach the flag at the pole top and extend the pole only downward.
-    const poleHeight = Math.min(12, height - 2);
-    const flagHeight = poleHeight / 2;
-    const flagTop = mid - poleHeight / 2, flagBottom = flagTop + flagHeight;
-    const flagMid = flagTop + flagHeight / 2;
-    // The bar shows the original region span and meets the foot of the boundary flag.
-    if (!endpoint) ctx.fillRect(left, flagTop + poleHeight - 3, box.width, 3);
-    ctx.beginPath();
-    ctx.moveTo(anchor, flagTop);
-    ctx.lineTo(anchor + direction * 6, flagTop);
-    ctx.lineTo(anchor + direction * 4, flagMid);
-    ctx.lineTo(anchor + direction * 6, flagBottom);
-    ctx.lineTo(anchor, flagBottom);
-    ctx.closePath();
-    if (endpoint) ctx.fill();
-    else ctx.stroke();
-    ctx.strokeStyle = '#1f2937';
-    ctx.beginPath();
-    ctx.moveTo(anchor, flagTop);
-    ctx.lineTo(anchor, flagTop + poleHeight);
-    ctx.stroke();
+    if (endpoint) {
+      const poleHeight = Math.min(12, height - 2);
+      const flagTop = mid - poleHeight / 2, flagBottom = flagTop + poleHeight / 2;
+      const flagMid = flagTop + poleHeight / 4;
+      ctx.beginPath();
+      ctx.moveTo(anchor, flagTop);
+      ctx.lineTo(anchor + direction * 6, flagTop);
+      ctx.lineTo(anchor + direction * 4, flagMid);
+      ctx.lineTo(anchor + direction * 6, flagBottom);
+      ctx.lineTo(anchor, flagBottom);
+      ctx.closePath();
+      drawMarker(anchor + direction * 2.25, flagMid);
+      ctx.strokeStyle = '#1f2937';
+      ctx.beginPath();
+      ctx.moveTo(anchor, flagTop);
+      ctx.lineTo(anchor, flagTop + poleHeight);
+      ctx.stroke();
+    } else {
+      // The interval bar shows the span; its outward arrowhead marks the 3′ boundary.
+      ctx.fillRect(left, mid - 1.5, box.width, 3);
+      ctx.beginPath();
+      ctx.moveTo(anchor, mid - 4);
+      ctx.lineTo(anchor + direction * 6, mid);
+      ctx.lineTo(anchor, mid + 4);
+      ctx.closePath();
+      drawMarker(anchor + direction * 2, mid);
+    }
     // JBrowse builds hit bounds after draw(); include the full interval and the flag on either strand.
     const hitLeft = Math.min(endpoint ? anchor : left, anchor + direction * 6) - 1;
     const hitRight = Math.max(endpoint ? anchor : right, anchor + direction * 6) + 1;
@@ -460,7 +705,7 @@ export function drawBtedScientificFeature({ ctx, feature, featureLayout: box, re
 // Counts describe published records across the entire contig, not the viewport or signal coverage.
 export function experimentalContigCoverage(tracks, assemblyName, refName) {
   const endpoints = tracks.filter(track => track.assemblyNames?.includes(assemblyName) &&
-    track.metadata?.btedAbout?.kind === 'endpoint');
+    track.metadata?.btedAbout?.kind === 'endpoint' && !track.metadata.btedCombined);
   if (!endpoints.length) return { status: 'unavailable', count: null };
   let count = 0;
   for (const track of endpoints) {
@@ -476,15 +721,35 @@ export function experimentalContigCoverage(tracks, assemblyName, refName) {
 export function endpointTrackCount(track, refName) {
   if (track?.metadata?.btedAbout?.kind !== 'endpoint') return null;
   const coverage = experimentalContigCoverage([track], track.assemblyNames?.[0], refName);
-  return { status: coverage.status,
+  return { status: coverage.status, count: coverage.count,
     text: coverage.count === null ? 'Count unavailable' : `${coverage.count.toLocaleString('en-US')} ${coverage.count === 1 ? 'record' : 'records'}`,
     title: coverage.count === null ? 'Count unavailable' :
       `${refName} · ${coverage.count.toLocaleString('en-US')} ${coverage.count === 1 ? 'record' : 'records'} · Whole contig, both strands` };
 }
 
-export function scientificTrackCount(track, refName) {
+export function totalLabel(total) {
+  return 'Total ' + (total?.toLocaleString('en-US') ?? '—');
+}
+
+export function scientificTrackCount(track, refName, activeFilters) {
   const kind = track?.metadata?.btedAbout?.kind;
-  if (kind === 'endpoint') return { ...endpointTrackCount(track, refName), kind };
+  if (kind === 'endpoint' || (kind === 'prediction' && track.adapter?.type === 'BTEDPrimaryEndpointAdapter')) {
+    if (track.metadata.btedUncovered?.includes(refName)) {
+      return { kind, status: 'unknown', text: 'Not covered', title: 'This contig was not included in the prediction run.' };
+    }
+    const count = track.metadata.btedContigCounts?.[refName];
+    const summary = kind === 'endpoint' ? { ...endpointTrackCount(track, refName), kind }
+      : { kind, count, status: count == null ? 'unknown' : count ? 'covered' : 'empty', title: 'Predicted terminators · Whole contig, both strands' };
+    if (track.adapter?.type === 'BTEDPrimaryEndpointAdapter') {
+      const filters = activeFilters ?? (track.displays || []).flatMap(display => display.jexlFilters || []);
+      const primary = filters.some(filter => filter.replace(/^jexl:/, '') === PRIMARY_FILTER);
+      summary.filterLabel = primary ? 'Primary' : kind === 'prediction' ? 'All predictions' : 'All transcript 3′ ends';
+      summary.text = totalLabel(summary.count);
+      const definition = kind === 'prediction' ? 'Primary: the predicted 3′ boundary is 1–128 nt downstream of a CDS on the same strand.' : PRIMARY_DEFINITION;
+      summary.title = `${primary ? definition + ' Non-primary sites are hidden; unclassified records remain visible.' : 'Primary and non-primary sites are included.'} ${summary.title}. Total includes hidden records.`;
+    }
+    return summary;
+  }
   if (!['augmentation', 'prediction'].includes(kind)) return null;
   const counts = track.metadata.btedContigCounts;
   const count = counts && Object.values(counts).every(n => Number.isSafeInteger(n) && n >= 0)
@@ -492,10 +757,11 @@ export function scientificTrackCount(track, refName) {
   const detail = track.metadata.btedContigBreakdown?.[refName];
   const breakdown = kind === 'augmentation' && detail
     ? ` · OTU: ${detail.otu.toLocaleString('en-US')}; Rfam: ${detail.rfam.toLocaleString('en-US')}` : '';
+  const unit = `${kind === 'prediction' ? 'predicted' : 'putative'} terminator${count === 1 ? '' : 's'}`;
   return { kind, status: count === null ? 'unknown' : count ? 'covered' : 'empty',
-    text: count === null ? 'Count unavailable' : `${count.toLocaleString('en-US')} ${count === 1 ? 'region' : 'regions'}`,
+    text: count === null ? 'Count unavailable' : `${count.toLocaleString('en-US')} ${unit}`,
     title: count === null ? 'Count unavailable' :
-      `${refName} · ${count.toLocaleString('en-US')} ${count === 1 ? 'region' : 'regions'} · Whole contig, both strands${breakdown}` };
+      `${refName} · ${count.toLocaleString('en-US')} ${unit} · Whole contig, both strands${breakdown}` };
 }
 
 function value(input) {
@@ -520,7 +786,7 @@ export function downloadUrl(raw) {
   const parsed = new URL(url);
   if (parsed.origin === window.location.origin) return url;
   if (parsed.hostname === 'huggingface.co' &&
-      /^\/datasets\/liurulong\/terminator\/resolve\/[0-9a-f]{40}\/(?:v0\.[34]\.0\/|v0\.5\.0\/genomes\/batter-\d{3}\/[A-Za-z0-9_.-]+\/(?:reference|training|predictions|annotations\/batter)\/)/.test(parsed.pathname)) return url;
+      /^\/datasets\/liurulong\/terminator\/resolve\/[0-9a-f]{40}\/(?:v0\.[34]\.0\/|v0\.5\.0\/(?:genomes\/(?:batter-\d{3}|experimental-only)\/[A-Za-z0-9_.-]+\/(?:reference|training|predictions|annotations|studies)\/|GTDB-TES-predictions\/genomes\/\d{4}\/GC[AF]_\d+\.\d+\/(?:reference|predictions|annotations)\/))/.test(parsed.pathname)) return url;
   return '';
 }
 
@@ -615,6 +881,35 @@ export async function showDefaultLocalReference(view, assembly, assemblyName) {
   view.zoomTo(Math.max(0.001, initialSpan / view.width), view.width / 2);
 }
 
+export function visibleTrackHeight(blocks, regions) {
+  let bottom = 0;
+  for (const block of blocks) {
+    for (const rect of block.layout?.getRectangles().values() || []) {
+      const feature = rect[4];
+      if (regions.some(region => region.refName === feature.refName &&
+          feature.featureStartBp < region.end && feature.featureEndBp > region.start)) {
+        bottom = Math.max(bottom, rect[3]);
+      }
+    }
+  }
+  return Math.max(40, Math.min(1000, Math.ceil(bottom) + 8));
+}
+
+export function fitTrackMessages(root, views = []) {
+  const displays = new Map(views.flatMap(view => (view.tracks || []).map(track =>
+    [`trackRenderingContainer-${view.id}-${configId(track)}`, track.displays[0]])));
+  for (const track of root.querySelectorAll('[data-testid^="trackRenderingContainer-"]')) {
+    const top = track.getBoundingClientRect().top - track.scrollTop;
+    const height = Math.max(0, ...Array.from(track.querySelectorAll('.MuiAlert-root'),
+      message => message.getBoundingClientRect().bottom - top));
+    const minHeight = height ? `${Math.ceil(height) + 4}px` : '';
+    if (track.style.minHeight !== minHeight) track.style.minHeight = minHeight;
+    const display = displays.get(track.dataset?.testid);
+    const overflow = display?.btedAutoHeight && display.height < 1000 ? 'hidden' : '';
+    if (track.style.overflowY !== overflow) track.style.overflowY = overflow;
+  }
+}
+
 export default class BTEDTrackPlugin {
   name = 'BTEDTrackPlugin';
   version = '1.0.0';
@@ -623,6 +918,7 @@ export default class BTEDTrackPlugin {
   configure() {}
 
   install(pluginManager) {
+    pluginManager.addAdapterType(() => primaryEndpointAdapterType(pluginManager));
     pluginManager.jexl.addFunction('btedStrandColor', strandColor);
     pluginManager.jexl.addFunction('btedAugmentationColor', augmentationColor);
     pluginManager.jexl.addFunction('btedPredictionTooltip', predictionTooltip);
@@ -631,7 +927,7 @@ export default class BTEDTrackPlugin {
     pluginManager.jexl.addFunction('btedAnnotationTooltip', annotationFeatureTooltip);
     const React = pluginManager.jbrequire('react');
     const { readConfObject, getConf, ConfigurationSchema } = pluginManager.jbrequire('@jbrowse/core/configuration');
-    const { getContainingTrack, getContainingView, getSession } = pluginManager.jbrequire('@jbrowse/core/util');
+    const { getContainingTrack, getContainingView, getSession, getRpcSessionId, fetchAndMaybeUnzipText } = pluginManager.jbrequire('@jbrowse/core/util');
     const { Dialog } = pluginManager.jbrequire('@jbrowse/core/ui');
     const FeatureRendererType = pluginManager.jbrequire('@jbrowse/core/pluggableElementTypes/renderers/FeatureRendererType').default;
     const h = React.createElement;
@@ -648,6 +944,28 @@ export default class BTEDTrackPlugin {
       } catch {
         return false;
       }
+    }
+
+    let TrackMessage;
+    function trackMessageComponent() {
+      if (!TrackMessage) {
+        const { observer } = pluginManager.jbrequire('mobx-react');
+        const { Alert } = pluginManager.jbrequire('@mui/material');
+        TrackMessage = observer(function TrackMessage({ model }) {
+          const error = model.error || Array.from(model.blockState.values()).find(block => block.error)?.error;
+          const tooLarge = model.regionTooLarge;
+          return h('div', { style: { paddingTop: model.prefersOffset ? 0 : 30 } }, h(Alert, {
+            severity: error ? 'error' : tooLarge ? 'warning' : 'info',
+            action: error || tooLarge ? h('button', { type: 'button', className: 'bted-track-message-action', onClick: () => {
+              if (!error) model.setFeatureDensityStatsLimit(model.featureDensityStats);
+              model.reload();
+            } }, error ? 'Retry' : 'Force load') : undefined,
+          }, error ? String(error) : tooLarge ?
+            [model.regionTooLargeReason, 'Zoom in to see features or force load (may be slow)'].filter(Boolean).join('. ') :
+            'Zoom in to see sequence'));
+        });
+      }
+      return TrackMessage;
     }
 
     function MirroredRendering({ pixelData, width, height, features, regions, bpPerPx, displayModel }) {
@@ -717,6 +1035,17 @@ export default class BTEDTrackPlugin {
       } } };
     }));
     pluginManager.addToExtensionPoint('Core-extendPluggableElement', (element) => {
+      if (['LinearBasicDisplay', 'LinearReferenceSequenceDisplay', 'MultiLinearWiggleDisplay'].includes(element.name)) {
+        element.stateModel = element.stateModel.extend(self => {
+          const NativeMessage = self.DisplayMessageComponent;
+          return { views: { get DisplayMessageComponent() {
+            if (!isBtedEmbed() || !metadataFor(getContainingTrack(self).configuration, readConfObject, getConf)) return NativeMessage;
+            const message = self.error || Array.from(self.blockState.values()).some(block => block.error) ||
+              self.regionTooLarge || element.name === 'LinearReferenceSequenceDisplay' && getContainingView(self).bpPerPx > 3;
+            return message ? trackMessageComponent() : NativeMessage;
+          } } };
+        });
+      }
       if (element.name === 'LinearGenomeView') {
         element.stateModel = element.stateModel.extend(self => {
           const originalMenu = self.menuItems;
@@ -744,18 +1073,52 @@ export default class BTEDTrackPlugin {
         });
         return element;
       }
+      if (element.name === 'LinearReferenceSequenceDisplay') {
+        element.stateModel = element.stateModel.extend(self => ({ views: {
+          get sequenceHeight() {
+            const strands = Number(self.showForwardActual) + Number(self.showReverseActual);
+            const bases = !isBtedEmbed() || getContainingView(self).bpPerPx <= 1;
+            return self.rowHeight * strands * (3 * Number(self.showTranslationActual) + Number(bases));
+          },
+        }, actions: {
+          afterAttach() {
+            if (isBtedEmbed()) self.rowHeight = 12;
+          },
+        } }));
+        return element;
+      }
       if (element.name === 'LinearBasicDisplay') {
         element.stateModel = element.stateModel.extend((self) => {
           const originalMenu = self.trackMenuItems;
           return { views: {
+            get btedAutoHeight() {
+              return isBtedEmbed() && self.heightPreConfig === undefined &&
+                SCIENTIFIC_KINDS.includes(metadataFor(getContainingTrack(self).configuration, readConfObject, getConf)?.kind);
+            },
+            get height() {
+              if (self.heightPreConfig !== undefined) return self.heightPreConfig;
+              const kind = metadataFor(getContainingTrack(self).configuration, readConfObject, getConf)?.kind;
+              if (!isBtedEmbed() || !SCIENTIFIC_KINDS.includes(kind)) return getConf(self, 'height');
+              // Use the native layout for the current genomic window. Manual
+              // resizing and shared heights still take precedence.
+              return visibleTrackHeight(self.blockState.values(), getContainingView(self).visibleRegions);
+            },
             get prefersOffset() {
               return ['endpoint', 'prediction', 'augmentation'].includes(metadataFor(getContainingTrack(self).configuration, readConfObject, getConf)?.kind);
             },
             trackMenuItems() {
             const items = originalMenu();
             const kind = metadataFor(getContainingTrack(self).configuration, readConfObject, getConf)?.kind;
-            return withDownloadMenu(self, isBtedEmbed() && kind ? compactFeatureMenu(items, self, kind) : items);
-          } } };
+            return withDownloadMenu(self, kind && (isBtedEmbed() || ['endpoint', 'prediction'].includes(kind)) ? compactFeatureMenu(items, self, kind) : items);
+          } }, actions: {
+            afterAttach() {
+              const kind = metadataFor(getContainingTrack(self).configuration, readConfObject, getConf)?.kind;
+              // JBrowse copies the configured default into newly opened tracks.
+              if (isBtedEmbed() && SCIENTIFIC_KINDS.includes(kind) && self.heightPreConfig === getConf(self, 'height')) {
+                self.heightPreConfig = undefined;
+              }
+            },
+          } };
         });
         return element;
       }
@@ -765,6 +1128,9 @@ export default class BTEDTrackPlugin {
       element.stateModel = element.stateModel.extend((self) => {
         const originalMenu = self.trackMenuItems;
         return { views: {
+          get height() {
+            return self.heightPreConfig ?? (isBtedEmbed() && isMirrored(self) ? 100 : getConf(self, 'height'));
+          },
           get autoscaleType() {
             return isMirrored(self) ? 'local' : self.autoscale ?? getConf(self, 'autoscale');
           },
@@ -785,6 +1151,10 @@ export default class BTEDTrackPlugin {
                       .map(option => ({ ...option, label: 'Visible window' })),
                   }) } : item));
           },
+        }, actions: {
+          afterAttach() {
+            if (isBtedEmbed() && isMirrored(self) && self.heightPreConfig === getConf(self, 'height')) self.heightPreConfig = undefined;
+          },
         } };
       });
       return element;
@@ -804,55 +1174,76 @@ export default class BTEDTrackPlugin {
         h('a', { key: label, href, className: 'bted-about-action', target: '_blank', rel: 'noopener noreferrer' }, label)));
     }
 
-    function section(title, content) {
-      const children = content.filter(Boolean);
-      return children.length ? h('section', { key: title, className: 'bted-about-section' },
-        h('h3', null, title), ...children) : null;
-    }
-
     function BTEDAbout({ config }) {
       const about = metadataFor(config, readConfObject, getConf);
       if (!about) return null;
       const kind = value(about.kind);
-      const study = ['reference', 'augmentation'].includes(kind) ? null : section('Study', [
-        facts([
-          ['Title', about.title], ['Authors', about.authors], ['Journal', about.journal],
-          ['Year', about.year], ['PMID', about.pmid],
-        ]),
-        links([['PubMed', about.pubmed_url], ['DOI', about.doi_url]]),
-      ]);
-      const evidence = kind === 'reference' ? null : section(kind === 'signal' ? 'Experimental signal' : kind === 'augmentation' ? 'Augmented regions' : kind === 'prediction' ? 'Predicted regions' : 'Experimental 3′ ends', [
-        facts([
-          ['Method', about.assay], ['Strand', about.strand],
-          ['Sample', kind === 'signal' ? about.sample_id : ''],
-          ['Conditions', kind === 'signal' ? about.conditions : ''],
-          ['Coverage', kind === 'signal' ? about.coverage : ''],
-          ['Records (genome)', kind === 'endpoint' ? about.record_count : ''],
-          ['Regions (genome)', ['augmentation', 'prediction'].includes(kind) ? about.record_count : ''],
-          ['Derivation', kind === 'augmentation' ? about.evidence : ''],
-          ['Count scope', kind === 'augmentation' ? 'Regions only; sequence context windows excluded.' : ''],
-          ['Reference assembly', about.assembly], ['Reference sequence', about.reference_name],
-        ]),
-      ]);
-      const provenance = section(kind === 'reference' ? 'Reference and annotation' : 'Source data', [
-        facts([
-          ['Reference', about.reference],
-          ['Reference sequence', kind === 'reference' ? about.reference_name : ''],
-          ['Raw data accession', about.raw_data_accessions],
-        ]),
-        links([
-          ['Raw data', about.raw_data_url],
-          ['NCBI assembly', about.reference_url],
-          ['Method reference', kind === 'augmentation' ? about.doi_url : ''],
-        ]),
-      ]);
-      return h('div', { className: 'bted-about', ref: node => {
-        const title = node?.closest('[role="dialog"]')?.querySelector('.MuiDialogTitle-root > span');
-        if (title) title.textContent = title.textContent.replace(/^(?:BATTER|BTED)_[A-Za-z0-9_]+\s*·\s*/, '');
+      const metadata = readConfObject(config).metadata || {};
+      const { useTheme } = pluginManager.jbrequire('@mui/material/styles');
+      const theme = useTheme();
+      const study = ['endpoint', 'signal'].includes(kind);
+      const original = metadata.original_assembly;
+      const number = input => Number.isSafeInteger(Number(input)) && value(input) !== ''
+        ? Number(input).toLocaleString('en-US') : '';
+      const count = number(about.record_count);
+      const units = kind === 'endpoint' ? 'transcript 3′ ends' : kind === 'reference' ? about.count_unit || 'features'
+        : `${kind === 'prediction' ? 'predicted' : 'putative'} terminator${Number(about.record_count) === 1 ? '' : 's'}`;
+      const rows = kind === 'sequence' ? [
+        ['Reference source', about.evidence], ['Assembly', about.assembly],
+        ['Sequence length', number(about.bases) ? `${number(about.bases)} bp` : ''],
+        ['Contigs', number(about.contigs)],
+      ] : [
+        ['Annotation source', kind === 'reference' ? about.annotation_source || about.evidence : ''],
+        ['Annotation type', kind === 'reference' ? about.annotation_type : ''],
+        [kind === 'prediction' ? 'Prediction method' : 'Sequencing methods', kind === 'prediction' ? value(about.assay).replace(/\bBATTER-TPE\b/g, 'BATTER') : study ? about.assay : ''],
+        ['Derivation', kind === 'augmentation' ? about.evidence : ''],
+        ['Track total', count ? `${count} ${units}` : ''],
+        ['Matched contigs', kind === 'reference' ? about.matched_contigs : ''],
+        ['Assembly', original ? '' : about.assembly],
+        ['Conditions', kind === 'signal' ? about.conditions : ''],
+        ['Signal values', kind === 'signal' ? metadata.signal_values : ''],
+        ['Replicates', kind === 'signal' ? about.replicates : ''],
+      ];
+      const notes = [
+        kind === 'signal' ? '+ strand above zero; − strand below.' : '',
+        kind === 'prediction' ? 'The arrowhead marks the 3′ boundary of the predicted interval.' : '',
+        kind === 'augmentation' ? 'Counts exclude sequence context windows.' : '',
+      ].filter(Boolean);
+      const studyLinks = study ? links([
+        [about.pmid ? `PMID ${about.pmid}` : 'PubMed', about.pubmed_url], ['DOI', about.doi_url],
+      ]) : null;
+      const citation = study && about.title ? h('details', { className: 'bted-about-citation' },
+        h('summary', null, 'Publication details'), h('p', null, about.title),
+        h('p', null, [about.authors, about.journal, about.year].map(value).filter(Boolean).join(' · '))) : null;
+      return h('div', { className: 'bted-about', style: { color: theme.palette.text.primary, '--bted-about-accent': theme.palette.primary.main }, ref: node => {
+        const dialog = node?.closest('[role="dialog"]');
+        const title = dialog?.querySelector('.MuiDialogTitle-root > span');
+        if (title) title.textContent = kind === 'signal' ? 'Experimental signal'
+          : kind === 'endpoint' ? 'Experimental transcript 3′ ends'
+            : title.textContent.replace(/^(?:BATTER|BTED)_[A-Za-z0-9_]+\s*·\s*/, '');
+        const frame = window.frameElement;
+        if (dialog && frame) {
+          const parent = frame.ownerDocument.defaultView;
+          const frameTop = frame.getBoundingClientRect().top;
+          const headerBottom = frame.ownerDocument.querySelector('.site-header')?.getBoundingClientRect().bottom || 0;
+          const top = Math.max(0, headerBottom - frameTop);
+          const height = Math.min(window.innerHeight, parent.innerHeight - frameTop) - top;
+          if (height > 100) {
+            const container = dialog.parentElement;
+            container.style.height = `${height}px`;
+            container.style.marginTop = `${top}px`;
+            dialog.style.maxHeight = `${height - 28}px`;
+          }
+        }
       } },
-        h('style', null, '.MuiDialog-paper:has(.bted-about){width:min(820px,calc(100vw - 28px));max-width:820px}.bted-about{box-sizing:border-box;padding:14px 24px 24px;color:#20342f;font:13px/1.5 Arial,sans-serif}.bted-about-lead{margin:0 0 6px;padding:11px 14px;border-left:3px solid #0f766e;background:#eff7f4;color:#344c45}.bted-about-section{margin-top:18px;padding-top:14px;border-top:1px solid #dce7e2}.bted-about-section h3{margin:0 0 8px;color:#35554c;font:750 11px/1.3 Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase}.bted-about-facts{margin:0}.bted-about-facts>div{display:grid;grid-template-columns:minmax(120px,27%) minmax(0,1fr);gap:14px;border-bottom:1px solid #edf1ef;padding:8px 0}.bted-about-facts>div:last-child{border-bottom:0}.bted-about-facts dt{color:#60766e;font-size:11px;font-weight:750;letter-spacing:.035em;text-transform:uppercase}.bted-about-facts dd{min-width:0;margin:0;overflow-wrap:anywhere;font-size:13px}.bted-about-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:13px}.bted-about-action{display:inline-flex;align-items:center;min-height:34px;padding:6px 11px;border:1px solid #0f766e;border-radius:4px;background:#0f766e;color:white!important;font-weight:700;text-decoration:none}.bted-about-action:hover{background:#115e55}.bted-about-action:focus-visible{outline:3px solid #8acabd;outline-offset:2px}@media(max-width:600px){.bted-about{padding:12px 14px 18px}.bted-about-facts>div{grid-template-columns:1fr;gap:2px}.bted-about-links{display:grid}.bted-about-action{justify-content:center}}'),
-        kind === 'signal' ? h('p', { className: 'bted-about-lead' }, '+ strand above zero; − strand below.') : null,
-        study, evidence, provenance);
+        h('style', null, '.MuiDialog-paper:has(.bted-about){width:min(640px,calc(100vw - 28px));max-width:640px;margin:14px}.bted-about{box-sizing:border-box;padding:0 24px 22px;font-size:14px;line-height:1.55;overflow-wrap:anywhere;overflow-y:auto;min-height:0}.bted-about-facts{margin:0}.bted-about-facts>div{display:grid;grid-template-columns:150px minmax(0,1fr);gap:18px;padding:7px 0}.bted-about-facts dt{font-size:13px;opacity:.75}.bted-about-facts dd{min-width:0;margin:0;font-variant-numeric:tabular-nums}.bted-about-note{margin:12px 0 0;font-size:13px}.bted-about-links{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:16px}.bted-about-action{display:inline-flex;align-items:center;min-height:32px;color:var(--bted-about-accent);text-underline-offset:3px;font-size:13px;font-weight:600}.bted-about-action:hover{text-decoration-thickness:2px}.bted-about-action:focus-visible,.bted-about-citation summary:focus-visible{outline:2px solid currentColor;outline-offset:3px}.bted-about-citation{margin-top:12px;font-size:13px}.bted-about-citation summary{cursor:pointer;min-height:28px}.bted-about-citation p{margin:8px 0}@media(max-width:480px){.bted-about{padding:0 16px 18px}.bted-about-facts>div{grid-template-columns:1fr;gap:1px;padding:6px 0}}'),
+        original ? h('p', { className: 'bted-about-note' }, `Coordinates mapped from ${original} to ${about.assembly}.`) : null,
+        facts(rows), ...notes.map(note => h('p', { key: note, className: 'bted-about-note' }, note)),
+        studyLinks, citation, links([
+          ['Reference source', kind === 'sequence' ? about.reference_url : ''],
+          ['Annotation source', kind === 'reference' ? about.source_url || about.reference_url : ''],
+          ['Method reference', ['prediction', 'augmentation'].includes(kind) ? about.doi_url : ''],
+        ]));
     }
 
     // Keep native sequence, track selection and import callbacks intact.
@@ -881,9 +1272,19 @@ export default class BTEDTrackPlugin {
               return h(Native, props);
             }
             const kind = metadataFor(model.track.configuration, readConfObject, getConf).kind;
+            const feature = scientificFeatureDetails(model.featureData, kind, getConf(model.track, 'name'));
+            const child = feature.subfeatures?.[0];
+            // Limit the native accordion only. CDS and protein sequence modes still need the child.
+            const redundantCDS = kind === 'reference' && feature.type === 'gene' &&
+              feature.subfeatures?.length === 1 && child.type === 'CDS' && !child.subfeatures?.length &&
+              ['refName', 'start', 'end', 'strand'].every(key => child[key] === feature[key]) &&
+              ['Gene product', 'Locus tag', 'Protein accession', 'Annotation status'].every(key =>
+                !child[key] || child[key] === feature[key] || child[key] === feature.name);
             return h('div', { className: 'bted-feature-summary' },
-              h(FeatureDetails, { model, depth: 1,
-                feature: scientificFeatureDetails(model.featureData, kind, getConf(model.track, 'name')) }));
+              h(FeatureDetails, { model, depth: redundantCDS ? model.maxDepth : 1, feature }),
+              Array.isArray(model.featureData.support) ? h('div', { style: { margin: '12px', overflowWrap: 'anywhere' } },
+                h('strong', null, 'Publications'), model.featureData.support.map(s => h('div', { key: s.study, style: { marginTop: 6 } }, links([s.doi
+                ? [s.doi, `https://doi.org/${s.doi}`] : [`PMID ${s.pmid}`, `https://pubmed.ncbi.nlm.nih.gov/${s.pmid}/`]])))) : null);
           }));
         }
         Original = scientificWidgets.get(Original);
@@ -939,24 +1340,24 @@ export default class BTEDTrackPlugin {
                   try { return [...sheet.cssRules].map(rule => rule.cssText).join('\n'); }
                   catch { return ''; }
                 }).join('\n') + `
-                  [data-native-feature-details]{color:#3b303b;font:14px/1.5 Arial,sans-serif}
-                  .MuiAccordion-root{box-shadow:none!important;border:1px solid #e7dce4}
-                  .MuiAccordionSummary-root{background:#faf7f9!important}
+                  [data-native-feature-details]{color:#0F172A;font:14px/1.5 Arial,sans-serif}
+                  .MuiAccordion-root{box-shadow:none!important;border:1px solid #E2E8F0}
+                  .MuiAccordionSummary-root{background:#F8FAFC!important}
                   .MuiAccordionDetails-root{padding:12px 14px!important}
-                  .MuiAccordionDetails-root > p{margin:10px 0 6px;font-weight:600;color:#4b2d47}
-                  .css-2imjyh{display:grid;grid-template-columns:140px minmax(0,1fr);border-bottom:1px solid #eee8ed;font-size:13px}
-                  .css-c392m0{width:auto!important;padding:5px 9px;background:#faf7f9;overflow-wrap:anywhere}
+                  .MuiAccordionDetails-root > p{margin:10px 0 6px;font-weight:600;color:#334155}
+                  .css-2imjyh{display:grid;grid-template-columns:140px minmax(0,1fr);border-bottom:1px solid #E2E8F0;font-size:13px}
+                  .css-c392m0{width:auto!important;padding:5px 9px;background:#F8FAFC;overflow-wrap:anywhere}
                   .css-1rdet1e{padding:5px 9px;overflow-wrap:anywhere}
                   [data-widget-type="HierarchicalTrackSelectorWidget"] .MuiFab-root{display:none}
                   [data-widget-type="AddTrackWidget"] [aria-label="local file"]{display:none}
-                  .bted-local-track-files{display:grid;gap:12px;margin:8px 0 18px;padding:12px;border:1px solid #e7dce4;border-radius:6px;background:#faf7f9}
+                  .bted-local-track-files{display:grid;gap:12px;margin:8px 0 18px;padding:12px;border:1px solid #E2E8F0;border-radius:6px;background:#F8FAFC}
                   .bted-local-track-files label{display:grid;gap:5px;font-size:12px;font-weight:600}
                   .bted-local-track-files input{max-width:100%;font:12px Arial,sans-serif}
                   .bted-local-track-files p{margin:0;font-size:12px}
                   .bted-import-source{display:flex;gap:8px;margin:4px 0 12px}
-                  .bted-import-source button{padding:7px 12px;border:1px solid #d8cbd5;border-radius:6px;background:#fff;color:#4b2d47;cursor:pointer;font:600 12px Arial,sans-serif}
-                  .bted-import-source button[aria-pressed="true"]{background:#f0e7ef;border-color:#986389}
-                  .bted-import-source button:focus-visible{outline:2px solid #986389;outline-offset:2px}
+                  .bted-import-source button{padding:7px 12px;border:1px solid #C8DAEA;border-radius:6px;background:#fff;color:#334155;cursor:pointer;font:600 12px Arial,sans-serif}
+                  .bted-import-source button[aria-pressed="true"]{background:#EEF4FA;border-color:#1E4E79}
+                  .bted-import-source button:focus-visible{outline:2px solid #1E4E79;outline-offset:2px}
                   .bted-native-import > .MuiFormControl-root{display:none}
                   .bted-native-import--local .MuiPaper-root:has([aria-label="file, url, or account picker"]){display:none}
                   @media(max-width:600px){.css-2imjyh{grid-template-columns:110px minmax(0,1fr)}}
@@ -1040,8 +1441,12 @@ export default class BTEDTrackPlugin {
     if (typeof document !== 'undefined' && document.head) {
       const navigationStyle = document.createElement('style');
       navigationStyle.textContent = `
+          .bted-track-heading { display: inline-flex !important; position: relative !important; width: max-content; align-items: center; flex-wrap: wrap; max-width: min(100%, calc(100vw - 16px)); box-sizing: border-box; }
+          .bted-track-heading > .MuiTypography-root { width: auto; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; overflow: visible; text-overflow: clip; }
+          .bted-track-count { flex-shrink: 1; margin: 0 7px; padding: 2px 7px; border: 1px solid #C8DAEA; border-radius: 4px; background: #fff; color: #334155; font: 600 12px/1.4 Arial,sans-serif; white-space: normal; }
+          .bted-track-count[data-state="empty"] { color: #64748B; background: #F8FAFC; border-color: #E2E8F0; }
         /* Native JBrowse overview-to-window geometry, in both browser modes. */
-        .css-11ojfo7 > svg > polygon { fill: #805277; fill-opacity: .32; stroke: #603355; stroke-opacity: 1; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+        .css-11ojfo7 > svg > polygon { fill: #1E4E79; fill-opacity: .16; stroke: #1E4E79; stroke-opacity: 1; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
       `;
       document.head.append(navigationStyle);
     }
@@ -1071,34 +1476,37 @@ export default class BTEDTrackPlugin {
             background: #fff !important; box-shadow: none !important;
           }
           [data-testid^="view-container-"] > .MuiPaper-root { border-radius: 0 !important; }
-          [data-testid^="view-container-"]:first-child:not(:has(~ [data-testid^="view-container-"])) .css-1dv8lbb {
+          [data-testid^="view-container-"]:first-child:not(:has(~ [data-testid^="view-container-"])) .bted-browser-toolbar {
             top: 0 !important;
           }
           [data-testid^="view-container-"]:first-child:not(:has(~ [data-testid^="view-container-"])) [data-testid="rubberband_controls"] {
             transform: translateY(-28px);
           }
-          [data-testid^="view-container-"] + [data-testid^="view-container-"] { border-top: 1px solid #e4dce2; }
-          .bted-track-count { flex-shrink: 0; margin: 0 7px; padding: 2px 7px; border: 1px solid #d8cbd5; border-radius: 4px; background: #fff; color: #5b3c53; font: 600 11px/1.4 Arial,sans-serif; white-space: nowrap; }
-          .bted-track-count[data-state="empty"] { color: #68717b; background: #f4f5f6; border-color: #dce0e4; }
-          .bted-track-count::before { content: ''; display: inline-block; width: 9px; height: 10px; margin-right: 5px; vertical-align: -1px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 10'%3E%3Cpath d='M1 1V9M1 1h7L6 3.5l2 2.5H1Z' fill='none' stroke='%23737780' stroke-width='1' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center; }
-          .bted-track-count[data-kind="endpoint"]::before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 10'%3E%3Cpath d='M1 1V9M1 1h7L6 3.5l2 2.5H1Z' fill='%23737780' stroke='%23737780' stroke-width='1' stroke-linejoin='round'/%3E%3C/svg%3E"); }
-          [data-testid^="trackRenderingContainer-"] { border-bottom: 1px solid #eee8ed; }
+          [data-testid^="view-container-"] + [data-testid^="view-container-"] { border-top: 1px solid #E2E8F0; }
+          [data-testid^="trackRenderingContainer-"] { border-bottom: 0; }
+          [data-testid^="trackRenderingContainer-"] .MuiAlert-root { align-items: flex-start; }
+          [data-testid^="trackRenderingContainer-"] .MuiAlert-message,
+          [data-testid^="trackRenderingContainer-"] .MuiAlert-message > div {
+            max-width: none; white-space: normal; overflow-wrap: anywhere; text-overflow: clip;
+          }
+          [data-testid^="trackRenderingContainer-"] .MuiAlert-action { flex-shrink: 0; }
+          .bted-track-message-action { padding: 6px 8px; border: 1px solid currentColor; border-radius: 4px; background: transparent; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
           /* Pinned JBrowse overview and coordinate toolbar; keep data colors unchanged. */
-          .css-1dv8lbb { background: #f4eff4 !important; border-bottom: 1px solid #c7b7c4; color: #4b2d47; }
-          .css-1y73v8g { background: #fcfafc !important; }
-          .css-8i8koh .MuiTypography-root { color: #4b2d47 !important; }
-          .css-8i8koh .css-pohvk8 { border-color: #b8a3b3 !important; background-color: #fcfafc; }
-          .css-8i8koh .css-evrjnx { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 9'%3E%3Cpath d='M-.1 0L6 4.5L-.1 9' fill='none' stroke='%23c4b1bf'/%3E%3C/svg%3E"); }
+          .bted-browser-toolbar { background: #EEF4FA !important; border-bottom: 1px solid #C8DAEA; color: #334155; }
+          .css-1y73v8g { background: #FFFFFF !important; }
+          .css-8i8koh .MuiTypography-root { color: #334155 !important; }
+          .css-8i8koh .css-pohvk8 { border-color: #C8DAEA !important; background-color: #FFFFFF; }
+          .css-8i8koh .css-evrjnx { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 9'%3E%3Cpath d='M-.1 0L6 4.5L-.1 9' fill='none' stroke='%239FB9D1'/%3E%3C/svg%3E"); }
           /* Native narrow windows can be one pixel wide: keep their location visible. */
-          .css-8i8koh .css-1nyqiym { min-width: 3px; background: rgba(128,82,119,.28) !important; border: 1px solid #603355 !important; box-shadow: 0 0 0 1px rgba(255,255,255,.8); }
-          .css-11ojfo7 { background: #fcfafc; }
-          .css-1dv8lbb .MuiIconButton-root { color: #65425e; }
-          .css-1dv8lbb .MuiButton-outlined { border-color: #a98aa2; color: #54334e; background: #fff; }
-          .css-1dv8lbb .MuiSlider-root { color: #805277; }
-          .css-1dv8lbb .MuiSlider-rail { background-color: #bdacb8; opacity: 1; }
-          .css-1dv8lbb .MuiSlider-thumb { border: 2px solid #fff; box-shadow: 0 0 0 1px #805277; }
+          .css-8i8koh .css-1nyqiym { min-width: 3px; background: rgba(30,78,121,.18) !important; border: 1px solid #1E4E79 !important; box-shadow: 0 0 0 1px rgba(255,255,255,.8); }
+          .css-11ojfo7 { background: #FFFFFF; }
+          .bted-browser-toolbar .MuiIconButton-root { color: #1E4E79; }
+          .bted-browser-toolbar .MuiButton-outlined { border-color: #C8DAEA; color: #1E4E79; background: #fff; }
+          .bted-browser-toolbar .MuiSlider-root { color: #1E4E79; }
+          .bted-browser-toolbar .MuiSlider-rail { background-color: #9FB9D1; opacity: 1; }
+          .bted-browser-toolbar .MuiSlider-thumb { border: 2px solid #fff; box-shadow: 0 0 0 1px #1E4E79; }
           [data-testid="autocomplete"] .MuiOutlinedInput-root { border-radius: 5px; background: #fff; }
-          [data-testid="autocomplete"] .MuiOutlinedInput-notchedOutline { border-color: #b69aae; }
+          [data-testid="autocomplete"] .MuiOutlinedInput-notchedOutline { border-color: #C8DAEA; }
         `;
         document.head.append(compactEmbed);
       }
@@ -1182,16 +1590,87 @@ export default class BTEDTrackPlugin {
           if (nonce) for (const current of root().session.views) {
             if (current.type === 'LinearGenomeView') current.setTrackLabels('overlapping');
           }
-          reply('ready', '', { trackCount: trackCount(), frameHeight: Math.ceil(200 + view().tracks.reduce(
-            (height, track) => height + (track.displays?.[0]?.height || 140) + 26, 0)) });
+          const containers = [...document.querySelectorAll('[data-testid^="view-container-"]')];
+          const frameHeight = () => Math.max(300, Math.min(10000, Math.ceil(containers.reduce(
+            (bottom, node) => Math.max(bottom, node.getBoundingClientRect().bottom + window.scrollY), 0))));
+          reply('ready', '', { trackCount: trackCount(), frameHeight: frameHeight() });
+          const observer = new window.ResizeObserver(() => {
+            if (nonce) fitTrackMessages(document, root().session.views);
+            reply('resize', '', { frameHeight: frameHeight() });
+          });
+          containers.forEach(node => observer.observe(node));
+          window.addEventListener('pagehide', () => observer.disconnect(), { once: true });
+        } else if (++attempts >= 80) {
+          window.clearInterval(ready);
+          reply('error', '', { message: 'The genome browser did not finish loading.' });
+        }
+      }, 250);
+    }
+
+    // JBrowse rendering workers provide a fake window/document, not a browser DOM.
+    if (typeof window !== 'undefined' && typeof document !== 'undefined' && document.defaultView === window) {
+      const root = () => pluginManager.rootModel;
+      const viewReady = () => {
+        try { return root()?.session?.views?.some(current => current.type === 'LinearGenomeView' && current.width > 0); }
+        catch { return false; }
+      };
+      let attempts = 0;
+      const ready = window.setInterval(() => {
+        if (viewReady()) {
+          window.clearInterval(ready);
           // Keep the count with its own track; native coordinate/contig navigation remains available.
           const { reaction } = pluginManager.jbrequire('mobx');
+          const endpointCounts = new Map();
+          let missingCds = false;
+          function syncMarkerLegend() {
+            const missing = labels.some(label => label.missingCds);
+            if (missing === missingCds) return;
+            missingCds = missing;
+            const nonce = new URLSearchParams(window.location.search).get('bted_bridge');
+            if (nonce && window.parent !== window) window.parent.postMessage(
+              { channel: BRIDGE_CHANNEL, nonce, type: 'cds-availability', missing }, window.location.origin);
+          }
+          async function fillEndpointCount(label) {
+            const { query, summary } = label;
+            const key = JSON.stringify(query);
+            let pending = endpointCounts.get(key);
+            if (!pending) {
+              pending = root().session.rpcManager.call(query.sessionId, 'CoreGetFeatures', query).then(features => ({
+                missingCds: features[0]?.get('bted_missing_cds') === true,
+                total: features.length,
+              }));
+              endpointCounts.set(key, pending);
+              pending.catch(() => endpointCounts.delete(key));
+            }
+            try {
+              const { total, missingCds } = await pending;
+              if (!labels.includes(label)) return;
+              label.missingCds = missingCds || label.missingCds;
+              syncMarkerLegend();
+              summary.text = totalLabel(total);
+              summary.status = total ? 'covered' : 'empty';
+              summary.title = summary.title.replace('Count unavailable', 'Whole contig, both strands');
+            } catch {
+              summary.title += ' Count unavailable.';
+            }
+            updateCounts();
+          }
           let labels = [];
           function updateCounts() {
+            if (isBtedEmbed()) fitTrackMessages(document, root().session.views);
+            // MUI changes the toolbar hash when its palette changes; mark the
+            // pinned 4.3.0 toolbar from its stable coordinate-search control.
+            for (const input of document.querySelectorAll('.MuiFormGroup-root > [data-testid="autocomplete"]')) {
+              let toolbar = input;
+              for (let depth = 0; depth < 5; depth++) toolbar = toolbar?.parentElement;
+              toolbar?.classList.add('bted-browser-toolbar');
+            }
             for (const { handle, summary } of labels) {
               const heading = [...document.querySelectorAll('[data-testid^="dragHandle-"]')]
                 .find(element => element.dataset.testid === handle)?.parentElement;
               if (!heading) continue;
+              heading.classList.add('bted-track-heading');
+              if (!summary) continue;
               let badge = heading.querySelector('.bted-track-count');
               if (!badge) {
                 badge = document.createElement('span');
@@ -1200,7 +1679,8 @@ export default class BTEDTrackPlugin {
                 badge.setAttribute('aria-live', 'polite');
                 heading.append(badge);
               }
-              if (badge.textContent !== summary.text) badge.textContent = summary.text;
+              const text = summary.text;
+              if (badge.textContent !== text) badge.textContent = text;
               badge.title = summary.title;
               badge.dataset.state = summary.status;
               badge.dataset.kind = summary.kind;
@@ -1215,12 +1695,27 @@ export default class BTEDTrackPlugin {
                 (!right.refName || right.refName === center.refName) ? center.refName : null;
               return current.tracks.flatMap(track => {
                 const config = readConfObject(track.configuration);
-                const summary = scientificTrackCount(config, ref);
-                if (!summary) return [];
-                if (!ref) { summary.text = 'Multiple contigs'; summary.title = 'Navigate to one contig to see its track count.'; summary.status = 'unknown'; }
-                return [{ handle: `dragHandle-${current.id}-${configId(track)}`, summary }];
+                const about = config.metadata?.btedAbout;
+                if (!about) return [];
+                const filters = track.displays.flatMap(display => display.activeFilters?.() || []);
+                const summary = window.parent === window && !['endpoint', 'prediction'].includes(about.kind) ? null : scientificTrackCount(config, ref, filters);
+                if (summary && !ref) { summary.text = 'Multiple contigs'; summary.title = 'Navigate to one contig to see its track count.'; summary.status = 'unknown'; }
+                const label = { handle: `dragHandle-${current.id}-${configId(track)}`, summary };
+                if (summary?.filterLabel) label.missingCds = !config.adapter.annotationAdapter;
+                if (ref && summary?.filterLabel) {
+                  const assemblyName = center.assemblyName ?? current.assemblyNames[0];
+                  const region = root().session.assemblyManager.get(assemblyName)?.regions?.find(r => r.refName === ref);
+                  if (region) label.query = { sessionId: getRpcSessionId(track), adapterConfig: config.adapter,
+                    regions: [{ assemblyName, refName: ref, start: region.start, end: region.end }] };
+                }
+                return [label];
               });
-            })), state => { labels = JSON.parse(state); updateCounts(); }, { fireImmediately: true });
+            })), state => {
+              labels = JSON.parse(state);
+              syncMarkerLegend();
+              for (const label of labels) if (label.query) void fillEndpointCount(label);
+              updateCounts();
+            }, { fireImmediately: true });
             // Headers mount after the view becomes ready and can remount after track actions.
             const observer = new MutationObserver(updateCounts);
             observer.observe(document.getElementById('root'), { childList: true, subtree: true });
@@ -1228,7 +1723,6 @@ export default class BTEDTrackPlugin {
           }
         } else if (++attempts >= 80) {
           window.clearInterval(ready);
-          reply('error', '', { message: 'The genome browser did not finish loading.' });
         }
       }, 250);
     }
@@ -1239,7 +1733,7 @@ export default class BTEDTrackPlugin {
       const ready = window.setInterval(async () => {
         const root = pluginManager.rootModel;
         const current = root?.session?.views?.find((item) => item.type === 'LinearGenomeView');
-        if (current?.width > 0) {
+        if (current?.initialized && current.width > 0) {
           window.clearInterval(ready);
           try {
             const assemblyName = current.assemblyNames?.[0];
@@ -1268,22 +1762,47 @@ export default class BTEDTrackPlugin {
       } catch { return null; }
     }
 
-    function DownloadDialog({ handleClose, downloads, region }) {
+    async function combinedDownload(display, format, region) {
+      const session = getSession(display), track = getContainingTrack(display);
+      const config = readConfObject(track.configuration);
+      const assemblyName = config.assemblyNames[0];
+      const regions = session.assemblyManager.get(assemblyName)?.regions;
+      if (!regions?.length) throw Error('Reference sequence is not ready.');
+      const parts = [];
+      for (const { refName, start, end } of regions) {
+        if (region && refName !== region.ref) continue;
+        const features = await session.rpcManager.call(getRpcSessionId(track), 'CoreGetFeatures', {
+          sessionId: getRpcSessionId(track), adapterConfig: config.adapter,
+          regions: [{ assemblyName, refName, start: region ? region.start - 1 : start, end: region ? region.end : end }],
+        });
+        const text = combinedText(features, format);
+        parts.push(parts.length ? text.replace(/^##gff-version 3\n/, '') : text);
+      }
+      return new Blob(parts, { type: 'text/plain;charset=utf-8' });
+    }
+
+    function DownloadDialog({ handleClose, downloads, region, display }) {
       const [status, setStatus] = React.useState('');
       const [busy, setBusy] = React.useState(false);
       async function download(item, scope) {
         const url = downloadUrl(item.url);
-        if (!url) { setStatus('This track has no approved download address.'); return; }
+        if (!url && !item.combined) { setStatus('This track has no approved download address.'); return; }
         setBusy(true);
         setStatus('Preparing download…');
         let objectUrl;
         try {
-          const response = await fetch(url, { credentials: 'omit' });
-          if (!response.ok) throw new Error(`Download failed (${response.status}).`);
           const isRegion = scope === 'visible';
-          const blob = isRegion
-            ? new Blob([visibleGff3(await response.text(), region)], { type: 'text/plain;charset=utf-8' })
-            : await response.blob();
+          let blob;
+          if (item.combined) blob = await combinedDownload(display, item.combined, isRegion ? region : null);
+          else {
+            const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+            if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+            blob = isRegion
+              ? new Blob([visibleGff3(await fetchAndMaybeUnzipText({
+                  readFile: async () => new Uint8Array(await response.arrayBuffer()),
+                }), region)], { type: 'text/plain;charset=utf-8' })
+              : await response.blob();
+          }
           objectUrl = URL.createObjectURL(blob);
           const base = value(item.filename).replace(/[^A-Za-z0-9_.-]/g, '_') || 'BTED-track';
           const filename = isRegion
@@ -1323,12 +1842,12 @@ export default class BTEDTrackPlugin {
         downloads = getConf(getContainingTrack(display), 'metadata')?.btedDownloads;
       } catch { return items; }
       if (!Array.isArray(downloads) || !downloads.length) return items;
-      const approved = downloads.filter((item) => item && ['endpoint', 'bigwig', 'reference'].includes(item.kind) && value(item.label) && value(item.filename));
+      const approved = downloads.filter((item) => item && ['endpoint', 'prediction', 'bigwig', 'reference', 'bed', 'provenance'].includes(item.kind) && value(item.label) && value(item.filename));
       if (!approved.length) return items;
       return [...items, { label: 'Download track data', priority: 50, onClick: () => {
         const session = getSession(display);
         const region = currentRegion(display);
-        session.queueDialog((done) => [DownloadDialog, { handleClose: done, downloads: approved, region }]);
+        session.queueDialog((done) => [DownloadDialog, { handleClose: done, downloads: approved, region, display }]);
       } }];
     }
   }

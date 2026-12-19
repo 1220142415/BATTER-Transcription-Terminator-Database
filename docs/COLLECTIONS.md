@@ -1,38 +1,69 @@
 # Three independent collections
 
-The default browsing entry is `/gtdb.html`. `/experimental.html` and `/gem.html`
+The default browsing entry is `/experimental`. `/gtdb` and `/gem`
 have their own filters, records, details, browser configurations and downloads.
 An accession appearing in two collections has two independent URLs; it is not merged.
-Existing `/genomes/*` shared links retain their original contract.
+GEM detail pages and collection APIs are addressed by OTU ID (`/gem/<OTU-ID>`,
+e.g. `/gem/OTU-2832`), resolved through static sharded JSON maps in
+`assets/gem-otus/`. Legacy `.html` and `/genomes*` routes are retired and return 404.
+
+Each directory displays 10 genomes per page. Use **Previous**, **Next**, or the
+page selector to navigate. The table expands vertically; horizontal scrolling
+keeps every column accessible on narrow screens. The API also retains its
+existing 3-, 25- and experimental-only 100-row page sizes.
+
+Experimental detail pages show NCBI as the default classification and GTDB as
+the supplementary classification. Display labels omit the GTDB release and GEM
+supplement; recorded taxonomy versions and source metadata remain available.
 
 In **Experimental 3′ ends**, the **Sequencing technology** column shows the
 distinct endpoint assays from each genome's published sources. A genome can have
 multiple tags. Choose a technology to include every genome carrying that tag;
 taxonomy, data-type, annotation and search filters continue to apply. Shared URLs
 retain the selection as `assay=Term-seq` (or another registered assay).
-Tags use reviewed D1 `sources.assay_family` values with positive published record
-counts; audit-only sources, companion assays and prediction methods do not add tags.
+Tags combine published endpoint assays and accepted projection groups on the
+displayed reference. A repeated assay contributes only one tag. Audit-only sources,
+companion assays and prediction methods do not add tags.
 The directory API returns `sequencingTechnologies`, `filterData.assay` and
 `facets.assay`; `assay` is an exact tag filter. Experimental directory responses
 and linked facets refresh after 60 seconds, independently of coordinate releases.
 
-The old aggregate `/genomes.html` now redirects to GEM without losing its query.
-Its directory and home-summary APIs are retired; no second aggregate directory
+The old aggregate `/genomes*`, `/methodology*`, and `.html` page routes (outside
+`/jbrowse/`) are retired and return 404 with no redirects. The legacy aggregate
+directory and home-summary APIs are retired; no second aggregate directory
 is retained for rollback. Production keeps only active releases and actual online
 dependencies, including the audit-only reference registry described below.
 
 | Collection | Scientific input | Classification |
 |---|---|---|
-| GTDB predictions | BATTER-TPE intervals; pinned, partial HF snapshot | GTDB R207.0 (2022) |
+| GTDB predictions | 182,571,570 BATTER-supported intervals across 62,291 assemblies; fixed per-file revisions | GTDB R207.0 (2022) |
 | Experimental 3′ ends | Study-reported endpoints, registered signals and existing model predictions | NCBI Taxonomy verified by exact assembly version and TaxID; GTDB R207.0 supplementary |
-| GEM | BATTER predictions and augmentation/Rfam regions from multiple genome sources | GTDB R89 (GEM) |
+| GEM | BATTER predictions and putative terminators from multiple genome sources | GTDB R89 (GEM) |
 
-The initial GTDB snapshot is `deffa4a7183f71a8b47b3c44`, commit
-`7ed77270f02862da5722dad1d7836e3444e67dfd`: 27,275 published genomes from
-62,291 input genomes. Scientific
-files use each catalogue row's own immutable revision, not the moving HF branch.
+The active GTDB directory is `202612050000000000000001`, using physical storage
+`19d287cdc5dab25026d996be`. All 62,291 input assemblies are published. Scientific
+files use independently registered reference, annotation and prediction revisions.
+For seven exact assembly matches, the active GTDB summary's `gtdb_prediction_sets` pins the Experimental BATTER run, revision, sequence-verified contig aliases and uncovered contigs. The GTDB reference and annotation pins remain independent. Downloads use the original prediction contig IDs; the browser maps aliases to GTDB coordinates before CDS classification. GCF_003932715.1 covers NZ_CP020700.1 only.
+Other GTDB BATTER-supported records include joint `RNIE,batter` calls; RNIE-only calls are excluded.
+The 1,860 recovered assemblies now have complete seven-rank GTDB R207
+classifications, matched by exact assembly version. All 62,291 GTDB directory
+entries have a recorded phylum; see the [taxonomy correction](../database/changes/2026-12-05-gtdb-taxonomy/README.md).
 
 ## Runtime and build
+
+The homepage uses fixed categorical colors across collection tabs. Naming pairs
+Actinomycetota/Actinobacteriota, Pseudomonadota/Proteobacteria,
+Bacillota/Firmicutes and Cyanobacteriota/Cyanobacteria share a color. These are
+visual nomenclature groups; each collection retains its own recorded labels,
+membership, counts and filter values. Firmicutes_A keeps a separate color.
+Other phyla use the neutral color of the grouped "Other phyla" segment.
+The naming correspondences follow LPSN's phylum entries for
+[Actinobacteria](https://lpsn.dsmz.de/phylum/actinobacteria),
+[Proteobacteria](https://lpsn.dsmz.de/phylum/proteobacteria),
+[Firmicutes](https://lpsn.dsmz.de/phylum/firmicutes) and
+[Cyanobacteria](https://lpsn.dsmz.de/phylum/cyanobacteria-1).
+GTDB's [FAQ](https://gtdb.ecogenomic.org/faq) explains the distinct higher taxa
+represented by alphabetic suffixes; these suffixes are not removed for coloring.
 
 - `/api/collections`: D1 release descriptions, per-collection counts and publication coverage.
 - `/api/collections/{collection}/directory?v={version}`: existing indexed, linked-facet D1 pagination, 25 rows per page.
@@ -46,29 +77,100 @@ files use each catalogue row's own immutable revision, not the moving HF branch.
   signal and prediction tracks. Study cards and ZIP continue using the existing
   live D1 APIs; predictions have separate download links.
 
+## Homepage statistics snapshot
+
+`data/registry/home_statistics.json` is embedded in the generated homepage.
+Statistics, collection switching, phylum filters and distribution plots make no API
+requests. Search obtains active collection versions only after a user enters a
+query; catalogue pages and genome details retain their live APIs.
+
+Rebuild the snapshot when collection membership, taxonomy or feature counts
+change. `scripts/build_home_statistics.py` reads reviewed local directory
+databases, saved collection metadata and complete experimental directory pages:
+
+```sh
+python scripts/build_home_statistics.py --collections <collections.json> \
+  --gtdb-db <gtdb.sqlite> --gem-db <gem.sqlite> \
+  --experimental-pages <pages.json> --captured-at YYYY-MM-DD
+```
+
+The output must agree with the saved collection totals and phylum counts before
+the site builder accepts it. GTDB/GEM densities are prediction records divided
+by each assembly's recorded length in Mb. Each valid genome has equal weight.
+
+Experimental browsing excludes original study assemblies with active coordinate
+projections. Directory and homepage searches use `reference_status=unified`;
+original detail URLs and file registrations remain accessible. The homepage
+snapshot's `browse` view counts only visible assemblies for composition and
+length statistics. Source-record, publication and scientific-file totals retain
+their full inventory scope. Directory summary counts reuse the existing
+experimental directory response without another query. Unscoped API requests
+retain the complete inventory. `dataset.sortEndpoints` and `filterData.endpoints`
+use the same total as `study_view.record_count` on the detail page. This total
+combines `dataset.nativeEndpoints` and `dataset.projectedEndpoints`. Sum only
+the former across all references to reproduce the source inventory. The same
+projection groups contribute to sequencing filters, PMID search and ordering
+before pagination. Study cards describe the reviewed selection of records, not
+a mechanism assigned to each endpoint. Projected studies retain the scope of
+the original publication and reference.
+The median and a 20-bin histogram are computed locally; bins span that phylum's
+minimum to maximum, with the maximum included in the final bin. Constant-density
+groups use one bin. Zero predictions are included; missing or nonpositive lengths
+are excluded from density statistics while their genomes remain in totals.
+The compact plot shows genome counts and density units. Experimental tables
+retain source-record counts. The snapshot contains aggregates only.
+
+The homepage has one Collections section with Experimental, GTDB and GEM tabs.
+Its summary reports assemblies and phyla, plus publication/species coverage and
+unique records/predictions for Experimental, or total and median assembly length
+for GTDB/GEM. The top strip holds the main record totals.
+
+The composition bar reports assembly proportions. The table reports median
+assembly length in Mb instead of repeating those proportions. GTDB/GEM length
+values open a 20-bin histogram with assembly counts and a median marker;
+experimental lengths remain plain values. Length bins use base pairs in the
+snapshot and Mb on the plot. Length summaries
+include only positive recorded lengths; total length is the sum across assembly
+records, including homologous sequence in different assemblies. The homepage's
+Putative terminators metric is the GEM collection's 2,538,172 OTU and Rfam spans;
+context windows are excluded. Experimental source-record and deduplicated
+coordinate counts remain separate. GEM labels identify collection membership,
+not the original database of every genome.
+
 ## Experimental membership
 
-The current directory `202610220000000000000006` contains **20** references with
-published experimental endpoints. It has 29,460 experimental records and 124,740
-existing predicted regions: 111,782 on 18 BATTER-TPE references plus 11,090 and
-1,868 BATTER regions on two sequence-verified computational references.
+The current logical directory `202610310000000000000005`, using storage
+`202610220000000000000006`, contains **35** experimental references with
+96,117 source records, 78,767 unique original-reference endpoints and 400,681
+predicted regions. These are separate counting units.
 
-`GCF_000005845.2` (S002, [PMID 38030608](https://pubmed.ncbi.nlm.nih.gov/38030608/))
-is metadata-only (`audit_only`, zero published endpoints). The directory summary
-pins its retained reference metadata to `reference_registry_version` v5, keeping
-legacy URLs usable from D1 without adding this reference to the experimental count. It remains registered
-with its 4,447 predictions and its legacy reference URL, but is not counted as an
-experimental member. The previous signal review found FASTQ in
-[E-MTAB-12429](https://www.ebi.ac.uk/biostudies/arrayexpress/studies/E-MTAB-12429),
-not a verified author BigWig. Admission requires a checked Term-seq-only endpoint
-mapping to NC_000913.3; RNAtag-seq call sets and NC_000913.2 coordinates must not be
-substituted. Verified BigWig is useful additional evidence, not a substitute for
-published endpoint records.
+The frozen source S002 (PMID `38030608`) remains metadata-only. Its assembly,
+`GCF_000005845.2`, now has accepted endpoint data from later sources and is a
+current experimental member. Source-level audit status must not be used to
+exclude an assembly that has other accepted sources. The retained reference
+registry is still an online dependency for legacy source/reference URLs.
 
-GCF_000009765.2 predictions cover the computational chromosome plus an additional
-plasmid; experimental endpoints cover the matched chromosome. Counts and download
-scope remain explicit. Augmentation/Rfam remains in GEM. No inference or
-coordinate conversion was performed by this directory correction.
+The directory displays 31 unified references. The four linked original
+references retain 6,846 records. Of these, 6,426 have accepted projections onto
+three unified references and 420 remain available only in the original coordinate
+systems. The unified view contains 89,271 native records plus those 6,426 projections.
+Original-reference records and files remain available.
+Signals retain their original references; Primary classification of projected
+endpoints uses the target reference. See [current release](releases/current.md).
+
+All three directories default to ascending Genome ID order. Experimental and
+GTDB use the existing index on their standard NCBI accessions; GEM uses natural
+accession keys. This avoids mixing raw and naturalized keys from older imports.
+Experimental projection-source assemblies are labelled
+**Original study assembly**: their original-coordinate records and signals are
+retained alongside coordinate-converted views on linked reference assemblies.
+They remain after other results before pagination, including explicit column
+sorts; the selected sort applies within each group. This label describes their
+role in BTED, not an external archive or assembly retirement status.
+Detail-page reference notices and coordinate-converted reference links are
+shown only for these three original study assemblies. Other detail pages omit
+generic related-assembly notices. Prediction methods remain available in data
+descriptions rather than badges beneath the headline counts.
 
 Query caching and D1 costs are described in [D1 metadata](D1_METADATA.md).
 
@@ -107,19 +209,17 @@ remain unchanged. ZIP metadata adds named default-taxonomy and GTDB fields witho
 overwriting study species. GTDB/GEM detail metadata exposes its classification
 records while retaining the existing browser configuration contracts.
 
-Historical classification preparation (before the membership correction): `202610220000000000000004`, 21 references.
-NCBI resolves 20 exact assembly versions; `GCF_000005845.1` returns an empty official
-assembly report and stays pending (not borrowed from `.2`). GTDB R207.0 matches
-19 exact accessions, with two unmatched; original GEM retains 16 matches and five
-unmatched. Evidence and guarded release migration are prepared with
-`scripts/prepare_taxonomy_d1.py` and stored in the workspace
-`BTED/_workspace/outputs/BTED-taxonomy-2026-10-22/`. Historical directory releases remain available
-in D1 for recovery; no scientific data tables are rewritten.
+All 30 experimental references have verified NCBI taxonomy and supplementary
+GTDB R207.0 classification. GTDB coverage comprises 25 exact catalogue matches
+and five GTDB-Tk 2.3.2/R207_v2 classifications. `GCF_000005845.1` retains its
+recorded TaxID-based NCBI provenance; no assembly-version substitution is implied.
+Historical classification and import receipts remain local evidence, not online
+rollback directories or restart instructions.
 
-Prepare with `scripts/prepare_collections_d1.py` using the pinned current pointer,
-snapshot, compressed catalogue and an exported current D1 directory. The script
-checks local SQLite integrity, foreign keys, counts, FTS and the pagination index
-before emitting additive SQL. Existing directory and scientific rows are unchanged.
+`prepare_collections_d1.py` and `prepare_taxonomy_d1.py` retain fixed historical
+migration preconditions. Prepare a bounded current correction under the
+[database procedure](../database/README.md); do not replay initial importers or
+rebuild the full search index for an ordinary metadata change.
 
 `scripts/build_collections.py` reads `data/registry/collections.json` for page release
 bindings and labels. Runtime counts come from D1. `scripts/stage_site.py` invokes

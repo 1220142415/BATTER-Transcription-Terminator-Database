@@ -34,7 +34,7 @@ if (document.querySelector("[data-live-summary]")) {
     } catch {
       numbers.forEach(node => { node.textContent = "Unavailable"; });
       const message = document.createElement("p"), retry = document.createElement("button");
-      message.textContent = "Release statistics unavailable."; retry.textContent = "Retry"; retry.addEventListener("click", loadSummary);
+      message.textContent = "Unable to load statistics."; retry.textContent = "Retry"; retry.addEventListener("click", loadSummary);
       chart.replaceChildren(message, retry);
     }
   }

@@ -23,6 +23,35 @@ SPEC.loader.exec_module(validate_site)
 
 
 class SiteFormatValidationTests(unittest.TestCase):
+    def test_collection_deep_links_require_the_shared_shell(self) -> None:
+        site = ROOT / "tmp" / f"validate-collection-links-{uuid.uuid4().hex}"
+        (site / "experimental").mkdir(parents=True)
+        try:
+            page = site / "index.html"
+            page.write_text('<a href="experimental/GCF_000009045.1?view=1">Example</a>', encoding="utf-8")
+            problems = []
+            validate_site.check_links(page, site, "index.html", problems)
+            self.assertEqual(len(problems), 1)
+            (site / "experimental/genome.html").write_text("shell", encoding="utf-8")
+            problems = []
+            validate_site.check_links(page, site, "index.html", problems)
+            self.assertEqual(problems, [])
+            page.write_text('<a href="experimental/no/such/file">Broken</a>', encoding="utf-8")
+            validate_site.check_links(page, site, "index.html", problems)
+            self.assertEqual(len(problems), 1)
+            (site / "data-notes.html").write_text("notes", encoding="utf-8")
+            (site / "experimental.html").write_text("dir", encoding="utf-8")
+            page.write_text('<a href="./">Home</a><a href="data-notes#files">Notes</a><a href="experimental">Exp</a><a href="experimental/GCF_000009045.1?view=1">Detail</a>', encoding="utf-8")
+            problems = []
+            validate_site.check_links(page, site, "index.html", problems)
+            self.assertEqual(problems, [])
+            page.write_text('<a href="missing-page">Broken</a>', encoding="utf-8")
+            problems = []
+            validate_site.check_links(page, site, "index.html", problems)
+            self.assertEqual(len(problems), 1)
+        finally:
+            shutil.rmtree(site)
+
     def test_large_recovery_registry_uses_metadata_limit_only(self) -> None:
         test_root = ROOT / 'tmp'
         test_root.mkdir(exist_ok=True)

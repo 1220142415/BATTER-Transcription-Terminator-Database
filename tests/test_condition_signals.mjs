@@ -33,6 +33,7 @@ test('existing browser URL loads two conditions from D1 with all 22 aliases and 
   assert.equal(response.status, 200);
   const config = await response.json();
   const signals = config.tracks.filter(t => t.metadata?.btedConditionSignal);
+  assert.equal(config.tracks[0].name, 'PMID 37402717 · Term-seq');
   assert.deepEqual(signals.map(t => t.metadata.condition_id), ['log', 'TS-stationary']);
   assert.deepEqual(config.tracks.map(t => t.trackId), ['endpoints', ...signals.map(t => t.trackId), 'genes']);
   assert.deepEqual(config.defaultSession.views[0].tracks.map(t => t.configuration), config.tracks.map(t => t.trackId));
@@ -41,7 +42,7 @@ test('existing browser URL loads two conditions from D1 with all 22 aliases and 
   assert.ok(aliases.includes('NC_001318.1\tchr'));
   for (const signal of signals) {
     assert.equal(signal.metadata.btedAbout.sample_id, undefined);
-    assert.equal(signal.name, `PMID 37402717 · 3′ RNA-seq · ${registry.conditions.find(c => c.condition_id === signal.metadata.condition_id).label}`);
+    assert.equal(signal.name, `PMID 37402717 · Term-seq · ${registry.conditions.find(c => c.condition_id === signal.metadata.condition_id).label}`);
     assert.equal(signal.metadata.btedDownloads.length, 2);
     assert.deepEqual(signal.adapter.subadapters.map(s => s.source), ['plus', 'minus']);
     assert.ok(signal.adapter.subadapters.every(s => s.bigWigLocation.uri.includes('/' + registry.revision + '/')));

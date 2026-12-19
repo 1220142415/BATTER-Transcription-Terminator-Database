@@ -3,7 +3,48 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const code = readFileSync(new URL("../worker/src/worker.js", import.meta.url), "utf8");
-const { default: worker, applyD1Descriptions } = await import(`data:text/javascript;base64,${Buffer.from(code + "\nexport { applyD1Descriptions };").toString("base64")}`);
+const { default: worker, applyD1Descriptions, experimentalMetadataTsv } = await import(`data:text/javascript;base64,${Buffer.from(code + "\nexport { applyD1Descriptions, experimentalMetadataTsv };").toString("base64")}`);
+
+test('public TSV limits fields while preserving source, sample and projection provenance', () => {
+  const source = {source_id:'S1',publication_pmid:'123',assembly_accession:'GCF_123.1',assay_family:'Term-seq',record_count:0,
+    evidence_class:'author_called_endpoint',release_status:'published_standardized',
+    publication:{paper_title:'Title\twith\nwhitespace',doi:'10.example/paper',published_year:2026,citation:{authors:'A; B'}},
+    metadata:{candidate_id:'internal-candidate',author_signal_review:'internal-review',source_tables_verified:['internal-file'],
+      future_private_field:'internal-future',files:{gff3:'/private/file'},conditions:'37 C',replicate_label:'Two replicates',
+      scientific_caveat:'Source-specific detection threshold',coordinate_review_status:'unverified',raw_accessions:['GSE123'],reused_data_accessions:['GSE456'],
+      raw_data_links:[{accession:'GSE123',url:'https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE123',role:'primary_3prime',review:'internal-review'}],
+      samples:[{assay:'Term-seq',condition:'37 C',replicate:'1',run_accession:'SRR123',candidate_id:'internal-candidate',source_file:'/private/file',source_row_1based:4}]}};
+  const projected={...source,source_id:'projection_S1',assembly_accession:'GCF_123.2',coordinate_projection:{method:'UCSC liftOver',source_assembly:'GCF_123.1'}};
+  const data={assembly:{},sources:[source],projected_studies:[projected]},before=structuredClone(data);
+  const tsv=experimentalMetadataTsv(data), [header,...lines]=tsv.trimEnd().split('\n'),keys=header.split('\t');
+  const rows=lines.map(line=>Object.fromEntries(keys.map((key,i)=>[key,line.split('\t')[i] || ''])));
+  assert.equal(keys.length,22); assert.doesNotMatch(header,/source_id|gtdb_r207_|taxonomy_version|taxonomy_retrieved_at|taxonomy_source_url/);
+  assert(!keys.includes('evidence_class'));
+  assert(!keys.includes('taxonomy_status'));
+  assert.equal(rows.length,2);
+  assert.equal(rows[0].record_count,'0');assert.equal(rows[0].conditions,'37 C');assert.equal(rows[0].genotype,'');
+  assert.equal(rows[0].title,'Title with whitespace');assert.equal(rows[0].authors,'A; B');assert.equal(rows[0].doi,'10.example/paper');
+  assert.doesNotMatch(tsv,/raw_data|reused_data|GSE123|GSE456|SRR123/);
+  assert.equal(rows[0].scientific_caveat,'Source-specific detection threshold Independent verification of the original coordinate convention is not recorded.');
+  assert.deepEqual(JSON.parse(rows[0].samples),[{assay:'Term-seq',condition:'37 C',replicate:'1'}]);
+  assert.equal(rows[1].coordinate_processing,'UCSC liftOver');assert.equal(rows[1].original_reference,'GCF_123.1');
+  assert.equal(rows[1].assembly,'GCF_123.2');
+  assert.doesNotMatch(tsv,/internal-|\/private\/|candidate_id|source_row_1based|release_status|source_tables_verified/);
+  assert.equal(experimentalMetadataTsv({assembly:{},sources:[]}).split('\n')[0],header);
+  assert.deepEqual(data,before);
+});
+
+test("experimental assembly display names distinguish same-species references", () => {
+  const source = readFileSync(new URL("../site/assets/experimental-assemblies.js", import.meta.url), "utf8");
+  const window = {};
+  new Function("window", source)(window);
+  const display = window.BTEDExperimentalAssemblies;
+  assert.equal(display.displayName("GCF_000005845.1", "Escherichia coli"), "Escherichia coli str. K-12 substr. MG1655");
+  assert.equal(display.displayName("GCF_000005845.2", "Escherichia coli"), "Escherichia coli str. K-12 substr. MG1655");
+  assert.equal(display.displayName("GCF_000750555.1", "Escherichia coli"), "Escherichia coli BW25113");
+  assert.equal(display.displayName("GCF_000195955.2", "Mycobacterium tuberculosis"), "Mycobacterium tuberculosis H37Rv");
+  assert.equal(display.displayName("GCF_000277735.2", "Mycobacterium tuberculosis"), "Mycobacterium tuberculosis H37RvBroad");
+});
 
 function fixture(predictionCount=0) {
   const id = "GCF_000009765.2";
@@ -13,7 +54,7 @@ function fixture(predictionCount=0) {
     metadata_json: JSON.stringify({ assay: "Term-seq", sample_strain: "Reviewed strain", raw_data_accessions: "GSE123" }) };
   const paper = { pmid: "123", paper_title: "D1 paper", published_year: 2026, doi: "10.123/example", citation_json: '{"authors":"A; B"}' };
   const assembly = { accession: id, organism_name: "D1 organism", strain: "D1 reference", prediction_count:predictionCount,prediction_run:'BATTER-TPE-20261014' };
-  const assets=[{ asset_key:"registered-file", logical_path:source.record_root, asset_kind:"gff3" },
+  const assets=[{ asset_key:"registered-file", logical_path:source.record_root, asset_kind:"gff3",byte_size:128,source_id:'S1' },
     ...['prediction.bed','prediction.gff3.gz'].map(name=>({asset_key:name,logical_path:`genomes/experimental-only/${id}/predictions/${assembly.prediction_run}/${name}`,is_public:1}))];
   const track = { source_id: "S1", is_public: 1, metadata_json: '{}' };
   const queries = [];
@@ -63,8 +104,19 @@ test('experimental collection config retains predictions and signals without imp
  const response=await worker.fetch(new Request(`https://bted.test/api/collections/experimental/${f.id}/config`),f.env);
  assert.equal(response.status,200);const data=await response.json();
  assert.deepEqual(data.tracks.map(t=>t.trackId),['reference','endpoint','signal','prediction']);
- assert.deepEqual(data.tracks.find(t=>t.trackId==='prediction').adapter,{uri:'fixed-prediction'});
+ assert.deepEqual(data.tracks.find(t=>t.trackId==='prediction').adapter.endpointAdapter,{uri:'fixed-prediction'});
  assert.equal(data.defaultSession.views[0].tracks.at(-1).configuration,'prediction');
+});
+
+test('experimental details and TSV agree on the published method name', async () => {
+  const f = fixture();
+  f.source.assay_family = 'RNA-oligo 3′-end-seq';
+  const base = `https://bted.example/api/assemblies/${f.id}/`;
+  const page = await (await worker.fetch(new Request(base + 'page-metadata'), f.env)).json();
+  assert.equal(page.sources[0].assay_family, '3′ end-mapping');
+  const tsv = await (await worker.fetch(new Request(base + 'metadata.tsv'), f.env)).text();
+  assert.match(tsv, /\t3′ end-mapping\t/);
+  assert.equal(f.source.assay_family, 'RNA-oligo 3′-end-seq');
 });
 
 test("study metadata and ZIP manifest query D1 without static files, including refreshed values", async () => {
@@ -79,10 +131,14 @@ test("study metadata and ZIP manifest query D1 without static files, including r
   assert.equal(data.record_count, 2);
   assert.equal(data.assembly.classifications.default_system,'ncbi');
   assert.equal(data.assembly.classifications.records[0].tax_id,227882);
-  assert.deepEqual(data.downloads, [
+  assert.deepEqual(data.downloads.map(({path,url})=>({path,url})), [
     { path: `${f.id}/metadata.tsv`, url: `/api/assemblies/${f.id}/metadata.tsv` },
     { path: `${f.id}/studies/PMID_123/endpoints.gff3.gz`, url: "/api/assets/registered-file" },
   ]);
+  assert.equal(data.downloads[1].bytes,128);
+  assert.equal(data.downloads[1].pmid,'123');
+  const initialTsv=await worker.fetch(new Request(`https://bted.example/api/assemblies/${f.id}/metadata.tsv`),f.env);
+  assert.equal(data.downloads[0].bytes,(await initialTsv.arrayBuffer()).byteLength);
   f.source.assay_family = "D1 changed assay"; f.paper.paper_title = "D1 changed title";
   data = await (await worker.fetch(request, f.env)).json();
   assert.equal(data.sources[0].assay_family, "D1 changed assay");
@@ -139,4 +195,106 @@ test('audit-only reference metadata retains its explicitly pinned D1 registratio
   assert.equal(response.status,200);
   const data=await response.json();assert.equal(data.record_count,0);assert.equal(data.study_count,0);assert.equal(data.predictions.count,9);
   assert.equal(data.sources[0].release_status,'audit_only');assert.equal(data.assembly.classifications.records[0].species,'NCBI species');
+});
+
+
+test("D1 descriptions normalize raw accession aliases and merge registered source accessions", async () => {
+  const cases = [
+    { raw_data_accessions: "GSE123; SRR456, GSE123", interpretation_note: "Preferred", termination_interpretation_note: "Fallback" },
+    { raw_data_accessions: ["GSE123", "SRR456", "GSE123"] },
+    { raw_accessions: ["GSE123", "SRR456"] },
+    { raw_accessions: "GSE123;SRR456" },
+    { original_experiment_accessions: ["GSE123", "SRR456"] },
+    { original_experiment_accessions: "GSE123, SRR456", termination_interpretation_note: "Fallback" },
+    {},
+  ];
+  for (const metadata of cases) {
+    const f = fixture();
+    f.source.metadata_json = JSON.stringify(metadata);
+    f.source.known_limitations = "Source limitation";
+    const prepare = f.env.BTED_DB.prepare;
+    f.env.BTED_DB.prepare = sql => sql.includes("FROM source_accessions") ? { bind() { return { async all() {
+      return { results: [
+        { source_id: "S1", accession: "PRJEB40918", external_url: "https://www.ebi.ac.uk/ena/browser/view/PRJEB40918" },
+        { source_id: "S1", accession: "PRJEB40918", external_url: "https://www.ebi.ac.uk/ena/browser/view/PRJEB40918" },
+        { source_id: "S1", accession: "", external_url: "" },
+        { source_id: "S2", accession: "GSE999", external_url: "https://example.test/GSE999" },
+      ] };
+    } }; } } : prepare(sql);
+    const adapter = { type: "Gff3Adapter", gffLocation: { uri: "fixed-coordinate-file" } };
+    const config = { tracks: ["endpoint", "signal"].map(kind => ({ adapter: structuredClone(adapter),
+      metadata: { source_id: "S1", btedAbout: { kind } } })) };
+    await applyD1Descriptions(config, f.env, f.id);
+    const expected = Object.keys(metadata).some(key => /accessions$/.test(key)) ? "GSE123, SRR456, PRJEB40918" : "PRJEB40918";
+    for (const track of config.tracks) {
+      assert.equal(track.metadata.raw_data_accessions, expected);
+      assert.equal(track.metadata.btedAbout.raw_data_accessions, expected);
+      assert.equal(track.metadata.raw_data_links, "https://www.ebi.ac.uk/ena/browser/view/PRJEB40918");
+      assert.equal(track.metadata.btedAbout.raw_data_url, track.metadata.raw_data_links);
+      assert.equal(track.metadata.btedAbout.limitations, metadata.interpretation_note || metadata.termination_interpretation_note || "Source limitation");
+      assert.deepEqual(track.adapter, adapter);
+    }
+  }
+});
+
+test("D1 descriptions merge grouped source accessions without changing sample-specific signal metadata", async () => {
+  const f = fixture(), prepare = f.env.BTED_DB.prepare;
+  const second = { ...f.source, source_id: "S2", record_count: 3,
+    metadata_json: JSON.stringify({ raw_accessions: ["SRR456", "GSE123"] }) };
+  f.env.BTED_DB.prepare = sql => sql.includes("FROM sources") && !sql.includes("FROM source_accessions") ? { bind() { return {
+    async all() { return { results: [f.source, second] }; },
+  }; } } : sql.includes("FROM tracks") ? { bind() { return { async all() { return { results: [{
+    metadata_json: JSON.stringify({ signal_sample: { sample_id: "GSM123", assay: "Term-seq", conditions: "C1", coverage: "C2" } }),
+  }] }; } }; } } : prepare(sql);
+  const config = { tracks: [
+    { metadata: { source_ids: ["S1", "S2"], btedAbout: { kind: "endpoint" } } },
+    { metadata: { source_id: "S1", btedAbout: { kind: "signal", sample_id: "GSM123" } } },
+  ] };
+  await applyD1Descriptions(config, f.env, f.id);
+  assert.equal(config.tracks[0].metadata.raw_data_accessions, "GSE123, SRR456");
+  assert.equal(config.tracks[0].metadata.btedAbout.record_count, 5);
+  assert.equal(config.tracks[1].metadata.btedAbout.raw_data_accessions, "GSM123");
+  assert.equal(config.tracks[1].metadata.btedAbout.raw_data_url, "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM123");
+});
+
+test("unified genome TSVs partition the curated bulk table and track archives exclude related projects", async () => {
+  const {curatePage, curateTracks, experimentalMetadataTsv} = await import('data:text/javascript;base64,' +
+    Buffer.from(code + '\nexport {curatePage, curateTracks, experimentalMetadataTsv};').toString('base64'));
+  const bulk = readFileSync(new URL('../data/registry/experimental-metadata.tsv', import.meta.url),'utf8');
+  const roles = readFileSync(new URL('../site/assets/archive-roles.json', import.meta.url),'utf8');
+  const counts = JSON.parse(readFileSync(new URL('../worker/wrangler.jsonc', import.meta.url),'utf8')).vars.BTED_STUDY_COUNTS;
+  const env = {BTED_STUDY_COUNTS:counts, BTED_CURATED_METADATA:'on', BTED_DB:{prepare:()=>({bind:name=>({first:async()=>({
+    payload:name.endsWith('.json') ? roles : JSON.stringify(lines.map(line=>{
+      const values=line.split('\t');
+      return Object.fromEntries(header.split('\t').map((key,i)=>[key,values[i]]));
+    }))
+  })})})}};
+  const [header,...lines] = bulk.replace(/\r?\n$/, "").split(/\r?\n/);
+  const groups = Map.groupBy(lines, line=>line.split('\t')[6]);
+  for (const [accession, expected] of groups) {
+    const reference_status={status:'unified'};
+    const sources=expected.map(line=>({publication_pmid:line.split('\t')[0],record_count:Number(line.split('\t')[9]),
+      release_status:'published_standardized',metadata:{raw_data_accessions:'old'}}));
+    const page=await curatePage({assembly:{accession},reference_status,sources,projected_studies:[]},env);
+    const published = [header,...expected].map(line=>{
+      const fields=line.split('\t'), entry=counts[accession+':'+fields[0]];
+      if(entry) {
+        assert.equal(Number(fields[9]),entry.raw);
+        assert.equal(page.publication_counts[fields[0]],entry.unique);
+        fields[9]=entry.unique;
+      }
+      return fields.filter((_,i)=>i!==12).join('\t');
+    }).join('\n')+'\n';
+    assert(experimentalMetadataTsv(page)===published, accession);
+    const tracks=sources.map(s=>({metadata:{btedAbout:{kind:'endpoint',pmid:s.publication_pmid}}}));
+    await curateTracks({tracks,metadata:{reference_status}},env,accession);
+    for (const [i,s] of sources.entries()) {
+      if (!s.metadata.related_archives) continue;
+      const raw=expected[i].split('\t')[12], about=tracks[i].metadata.btedAbout;
+      assert.equal(s.metadata.raw_data_accessions,raw);
+      assert.equal(about.raw_data_accessions,raw);
+      for (const link of about.related_archives) assert(!raw.split(';').includes(link.accession));
+      if (about.pmid==='40586304') assert.equal(about.sequencing_origin,'reused');
+    }
+  }
 });

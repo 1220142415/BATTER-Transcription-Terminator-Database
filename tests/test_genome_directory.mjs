@@ -36,14 +36,14 @@ test('D1 directory returns only the requested page, keeps totals and uses a boun
   const data = await first.json();
   assert.equal(data.rows.length, 25); assert.equal(data.total, 60);
   assert.deepEqual(ids(data).slice(0, 6), ['GCF_0', 'GCF_1', 'GCF_2', 'GCF_3', 'GCF_4', 'GCF_5']);
-  assert.equal(queries.length, 4);
-  assert.match(queries[2].sql, /LIMIT 25 OFFSET \?/);
-  assert.ok(!queries[2].sql.includes('metadata_json'));
+  assert.equal(queries.length, 3);
+  assert.match(queries[1].sql, /LIMIT 25 OFFSET \?/);
+  assert.ok(!queries[1].sql.includes('metadata_json'));
   const second = await (await worker.fetch(request('&page=2'), env)).json();
   assert.equal(second.rows.length, 25); assert.equal(second.total, 60); assert.equal(second.page, 2);
   assert.deepEqual(ids(second).slice(0, 2), ['GCF_25', 'GCF_26']);
-  assert.equal(queries.length, 8);
-  assert.equal(queries[6].binds.at(-1), 25);
+  assert.equal(queries.length, 5);
+  assert.equal(queries[3].binds.at(-1), 10); // Cold page 2 starts from the nearer end.
 });
 
 test('substring search, combined filters and all sort fields work through actual SQLite indexes', async () => {
@@ -93,17 +93,51 @@ test('page responses are cached independently, normalized queries hit and invali
     const before = queries.length;
     const first = await worker.fetch(request(''), env);
     assert.equal(first.headers.get('x-bted-cache'), 'MISS');
-    assert.equal((await worker.fetch(request('&page=1&sort=endpoints&direction=desc&ignored=x'), env)).headers.get('x-bted-cache'), 'HIT');
-    assert.equal(queries.length, before + 3);
+    assert.equal((await worker.fetch(request('&page=1&sort=accession&direction=asc&ignored=x'), env)).headers.get('x-bted-cache'), 'HIT');
+    assert.equal(queries.length, before + 2);
     assert.equal((await worker.fetch(request('&page=2'), env)).headers.get('x-bted-cache'), 'MISS');
-    assert.equal(queries.length, before + 5);
-    for (const query of ['&page=0', '&page=1.2', '&page=2001', '&sort=bad', '&direction=bad', '&q=xx', '&annotation=bad', '&page_size=1000']) {
+    assert.equal(queries.length, before + 4);
+    for (const query of ['&page=0', '&page=1.2', '&page=9007199254740992', '&sort=bad', '&direction=bad', '&q=xx', '&annotation=bad', '&page_size=1000', '&page_size=100', '&facets=bad']) {
       assert.equal((await worker.fetch(request(query), env)).status, 400);
     }
     const wrong = new Request(`https://bted.example/api/collections/gem/directory?v=${'c'.repeat(24)}`);
     assert.equal((await worker.fetch(wrong, env)).status, 409);
-    assert.equal(queries.length, before + 5);
+    assert.equal(queries.length, before + 4);
+    const preview = await worker.fetch(request('&page_size=3&facets=0'), env);
+    assert.equal(preview.headers.get('x-bted-cache'), 'MISS');
+    assert.equal((await preview.json()).rows.length, 3);
+    const cachedPreview = await worker.fetch(request('&facets=0&page_size=3'), env);
+    assert.equal(cachedPreview.headers.get('x-bted-cache'), 'HIT');
+    assert.equal((await cachedPreview.json()).rows.length, 3);
+    const completePage = await worker.fetch(request(''), env);
+    assert.equal(completePage.headers.get('x-bted-cache'), 'HIT');
+    assert.equal((await completePage.json()).rows.length, 25);
   } finally { globalThis.caches = original; }
+});
+
+test('late page links remain accessible and search previews stay bounded', async () => {
+  const late = await worker.fetch(request('&page=2492'), env);
+  assert.equal(late.status, 200);
+  const data = await late.json();
+  assert.equal(data.page, 3); assert.equal(data.rows.length, 10);
+  const preview = await (await worker.fetch(request('&page_size=3&facets=0'), env)).json();
+  assert.equal(preview.rows.length, 3); assert.equal(preview.page_size, 3);
+  assert.equal(preview.total, 60); assert.deepEqual(preview.facets, {});
+});
+
+test('ten-row directory pages cover the collection and clamp direct page selection', async () => {
+  const all = [];
+  for (let page = 1; page <= 6; page++) {
+    const response = await worker.fetch(request(`&page_size=10&page=${page}`), env);
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.page_size, 10); assert.equal(data.page, page);
+    assert.equal(data.rows.length, 10); assert.equal(data.total, 60);
+    all.push(...ids(data));
+  }
+  assert.equal(new Set(all).size, 60);
+  const late = await (await worker.fetch(request('&page_size=10&page=9999'), env)).json();
+  assert.equal(late.page, 6); assert.deepEqual(ids(late), all.slice(-10));
 });
 
 test.after(() => { assert.ok(dir.startsWith(root)); rmSync(dir, { recursive: true, force: true }); });

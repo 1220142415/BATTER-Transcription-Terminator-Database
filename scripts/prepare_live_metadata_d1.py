@@ -8,7 +8,7 @@ import csv
 import json
 from pathlib import Path
 
-from build_v0_4_site import SOURCE_PAGE_CAVEATS
+from build_site import SOURCE_PAGE_CAVEATS
 from generate_bted_d1 import sql_value
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,7 +66,7 @@ def prepare(snapshot, output):
     (output / 'expected.json').write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
     (output / 'changes.json').write_text(json.dumps({'changes': changes, 'statements': len(forward), 'evidence': [
         'data/registry/source_context.tsv', 'docs/GENOME_METADATA.md',
-        'data/registry/genome_taxonomy.tsv', 'scripts/build_v0_4_site.py:SOURCE_PAGE_CAVEATS',
+        'data/registry/genome_taxonomy.tsv', 'scripts/build_site.py:SOURCE_PAGE_CAVEATS',
     ]}, ensure_ascii=False, indent=2), encoding='utf-8')
     return data
 

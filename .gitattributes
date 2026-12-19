@@ -3,6 +3,7 @@ data/public/v0.2.0/** -text
 data/public/v0.3.0/** -text
 data/public/v0.4.0/** -text
 data/archive/** -text
+data/analysis/** -text
 data/registry/internal/** -text
 data/registry/browser_refs/** -text
 data/registry/browser_assets.v0.4.0.tsv -text

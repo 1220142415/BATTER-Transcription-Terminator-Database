@@ -1,0 +1,11 @@
+{
+  "name": "bted-domain-proxy",
+  "account_id": "c5ab8272d65fc83ccb4d3aafa05caf8c",
+  "main": "src/domain-proxy.js",
+  "compatibility_date": "2026-08-22",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "bted.xulab.science", "zone_name": "xulab.science", "custom_domain": true }
+  ]
+}

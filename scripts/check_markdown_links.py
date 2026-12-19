@@ -3,30 +3,19 @@
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from validate_repo_layout import ROOT, tracked_files
 
-ROOT = Path(__file__).resolve().parent.parent
-SKIP_DIRS = {
-    ".git", ".pages-preview", ".wrangler", "dist", "node_modules",
-    "__pycache__", ".venv", "venv", "temp", "tmp",
-}
 LINK = re.compile(r"!?\[[^\]\n]+\]\((<[^>]+>|[^)]+)\)")
 
 
 def markdown_files() -> list[Path]:
-    found: list[Path] = []
-    for parent, directories, files in os.walk(ROOT):
-        directories[:] = [
-            name for name in directories
-            if name not in SKIP_DIRS
-            and not (Path(parent) == ROOT and name.lower().startswith(("tmp", "temp")))
-        ]
-        found.extend(Path(parent) / name for name in files if name.endswith(".md"))
-    return sorted(found)
+    # Match the files a checkout or proposed commit contains, including new docs.
+    # Local receipts and copied third-party READMEs retain their historical links.
+    return sorted(ROOT / name for name in tracked_files() if name.endswith(".md"))
 
 
 def check_file(path: Path) -> list[str]:

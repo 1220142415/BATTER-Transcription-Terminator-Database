@@ -16,12 +16,12 @@ class D1SchemaTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT COUNT(*), SUM(record_count) FROM tracks").fetchone(), (2, 2848))
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
-    def test_legacy_accession_url_redirects_to_genome_search(self) -> None:
-        builder = (REPO_ROOT / "scripts/build_v0_4_site.py").read_text(encoding="utf-8")
+    def test_legacy_accession_url_is_retired(self) -> None:
+        builder = (REPO_ROOT / "scripts/build_site.py").read_text(encoding="utf-8")
+        worker = (REPO_ROOT / "worker/src/worker.js").read_text(encoding="utf-8")
         script = (REPO_ROOT / "site/assets/genome-index.js").read_text(encoding="utf-8")
-        self.assertIn('site_root / "accession-range-demo.html"', builder)
-        self.assertIn('params.get("accession")', builder)
-        self.assertIn('searchParams.set("search",value)', builder)
+        self.assertNotIn('site_root / "accession-range-demo.html"', builder)
+        self.assertIn("accession-range-demo", worker)
         self.assertIn('URLSearchParams', script)
         self.assertNotIn("data-accession-demo", builder)
         self.assertNotIn("accession-range-demo.js", builder)

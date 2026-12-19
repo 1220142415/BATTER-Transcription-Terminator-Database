@@ -4,19 +4,24 @@ D1 stores studies, samples, taxonomy, directories, counts and scientific-file re
 
 ## Query and cache behavior
 
-- GTDB and GEM return 25-row pages. Totals, phylum counts and filter options share aggregation where their filter scope is the same.
-- The complete experimental directory is reused in the browser for 60 seconds. Search, header sorting and linked filters use that response; the next interaction after expiry revalidates it. Larger collections use server pagination.
-- Directory responses use a seven-day versioned edge cache. Active release pointers use a deployment-keyed 60-second cache.
+- Directory pages default to 25 rows. Totals, phylum counts and filter options share aggregation where their filter scope is the same.
+- The experimental directory requests up to 100 references once, then filters, sorts and paginates complete results in the browser for 60 seconds. Larger collections retain server pagination. Original study assemblies remain last before pagination.
+- Homepage search runs on Search/Enter or an example click, requesting three rows per collection with `page_size=3&facets=0`. It reuses the embedded collection versions; HTTP 409 triggers one shared version refresh and one retry. General text search retains substring matching.
+- `facets=0` omits menu aggregates while retaining the exact total. Directory pagination and sorting reuse the browser's scoped menus; changing filters requests the corresponding menus. Counts share the versioned scope cache. Existing API requests still return facets and 25 rows by default.
+- Page numbers are validated as positive safe integers and clamped to the actual final page, rather than capped at 2,000. GTDB's 62,291 entries require 2,492 pages at 25 rows per page. Deep pages still use OFFSET; this change restores access without claiming to remove its scan cost.
+- GTDB/GEM directory responses use a seven-day versioned edge cache; experimental responses use 60 seconds. Active release pointers use a deployment-keyed 60-second cache. Page size and facet mode are part of the normalized response-cache key.
 - The browser retains up to 12 server query results. Errors are not cached and incompatible versions are rejected.
-- Study metadata uses short response caches. Scientific files use fixed data and representation versions; production JBrowse configuration and the public scientific-file allowlist come from D1 registrations. The allowlist query reads the 230 current public assets once per Worker isolate per 60 seconds, not once per track. Browser configurations cache for five minutes.
+- Study metadata uses short response caches. Scientific files use fixed data and representation versions; production JBrowse configuration and the public scientific-file allowlist come from D1 registrations. The allowlist query reads the active public asset set once per Worker isolate per 60 seconds, not once per track. Browser configurations cache for five minutes.
 - Search and sorting do not write to D1. Usage counting is separate.
+- Homepage aggregate statistics are embedded from the reviewed release-time snapshot and refreshed offline when their inputs change. Track previews reuse the existing detail response; registered annotation sizes use the same indexed metadata lookup, without extra file probes.
+- Top-level D1 daily read-limit exceptions return HTTP 503 with `d1_read_limit_exceeded` and `Cache-Control: no-store`. The provider's daily reset is at 00:00 UTC. Stop maintenance queries on a confirmed quota error; the current release record lists any pending live acceptance.
 
 ### Retired optional sorts
 
 The deployed Worker rejects predictions ascending and training sorting in either
 direction with HTTP 400 before D1 and edge-cache access. Predictions descending
-remains the GTDB/GEM default. Old browser links retain their filters and use a
-supported order. Augmented-region counts, files and dataset filtering are unchanged.
+remains supported; the collection default is Genome ID ascending. Old browser links retain their filters and use a
+supported order. Putative-terminator counts, files and dataset filtering are unchanged.
 The three production indexes were deleted on 2026-10-29. Official D1 receipts
 reported 564 rows read and 3 rows written for the three DROP operations;
 database size fell by 36,646,912 bytes. See the
@@ -25,11 +30,13 @@ database size fell by 36,646,912 bytes. See the
 ### Keep only online releases
 
 Production retains active collections and actual online reference/file dependencies,
-not backup or rollback directories. The aggregate `/genomes.html` entry now redirects
-to GEM with query parameters intact. `/api/genome-directory` and `/api/site-summary`
-return 410/no-store before D1 or old edge-cache access; use `/api/collections` and
-the collection directory endpoints instead. `/genomes/<id>` details remain usable.
-The experimental reference registry still serves the audit-only assembly and must
+not backup or rollback directories. Legacy `/genomes*`, `/methodology*`, and `.html`
+page routes (outside `/jbrowse/`) are retired and return 404; use the canonical
+extensionless routes (`/experimental`, `/gtdb`, `/gem`, `/data-notes`, `/usage`).
+`/api/genome-directory` and `/api/site-summary` return 410/no-store before D1 or
+old edge-cache access; use `/api/collections` and the collection directory endpoints
+instead. GEM detail pages use `/gem/<OTU-ID>`.
+The experimental reference registry still serves audit-only source/reference views and must
 not be deleted as a backup. Remove unreferenced releases in measured batches.
 
 ## Measured cost

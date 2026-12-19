@@ -54,7 +54,7 @@ def apply_prediction_track(config, genome):
     urls = {name: f"{HF_PREFIX}/{data['revision']}/v0.5.0/genomes/experimental-only/{genome}/predictions/{row.get('run', data['run'])}/{name}" for name in row['files']}
     track_id = 'bted_experimental_prediction'
     track = {
-        'type': 'FeatureTrack', 'trackId': track_id, 'name': 'Predicted regions', 'category': ['Model prediction'], 'assemblyNames': [assembly['name']],
+        'type': 'FeatureTrack', 'trackId': track_id, 'name': 'Predicted terminators', 'category': ['Model prediction'], 'assemblyNames': [assembly['name']],
         'adapter': {'type': 'Gff3TabixAdapter', 'gffGzLocation': {'uri': urls['prediction.gff3.gz'], 'locationType': 'UriLocation'},
                     'index': {'location': {'uri': urls['prediction.gff3.gz.tbi'], 'locationType': 'UriLocation'}, 'indexType': 'TBI'}},
         'displays': [{'type': 'LinearBasicDisplay', 'displayId': track_id + '_display', 'height': 160, 'showLabels': False,
@@ -64,7 +64,7 @@ def apply_prediction_track(config, genome):
                      'btedAbout': {'kind': 'prediction', 'assembly': genome, 'evidence': 'Model prediction', 'record_count': row['prediction_count'],
                                    'assay': 'BATTER-TPE', 'reference': row['reference']['organism_name'],
                                    'reference_url': f'https://www.ncbi.nlm.nih.gov/datasets/genome/{genome}/'},
-                     'btedDownloads': [{'kind': 'prediction', 'label': 'Prediction BED' if name.endswith('.bed') else 'Prediction GFF3',
+                     'btedDownloads': [{'kind': 'prediction', 'label': 'Predicted terminators (BED)' if name.endswith('.bed') else 'Predicted terminators (GFF3)',
                                         'url': urls[name], 'filename': f'{genome}.{name}'} for name in ('prediction.bed', 'prediction.gff3.gz')]},
     }
     tracks = config.setdefault('tracks', [])

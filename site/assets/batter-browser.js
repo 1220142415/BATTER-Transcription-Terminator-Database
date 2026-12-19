@@ -2,6 +2,20 @@
   "use strict";
   const $ = selector => document.querySelector(selector);
   const format = value => Number(value || 0).toLocaleString("en-US");
+  async function loadQuality(collection, id, fields) {
+    const shard = [...id].reduce((sum, c) => sum + c.charCodeAt(0), 0) % 32;
+    try {
+      const response = await fetch(new URL(`../assets/checkm/${collection}-${shard}.json`, document.baseURI));
+      if (!response.ok) throw new Error("CheckM unavailable");
+      const values = (await response.json())[id];
+      fields.forEach((field, i) => {
+        field.textContent = Number.isFinite(values?.[i]) ? values[i] + "%" : "Not available";
+      });
+    } catch {
+      fields.forEach(field => { field.textContent = "Unavailable"; });
+    }
+  }
+
   function link(text, href) {
     const node = document.createElement("a");
     node.textContent = text; node.href = href;
@@ -10,10 +24,12 @@
 
   const root = $("[data-batter-genome]");
   if (!root) return;
-  const id = new URLSearchParams(location.search).get("genome") || root.dataset.assembly || decodeURIComponent(location.pathname.split("/").at(-1)).replace(/\.html$/, "");
+  const id = root.dataset.assembly || decodeURIComponent(location.pathname.split("/").at(-1));
   const status = $("[data-browser-status]");
   const reload = $("[data-retry-browser]");
   async function loadGenome() {
+    root.dataset.browserState = "loading";
+    $(".genome-counts")?.setAttribute("aria-busy", "true");
     status.textContent = "Loading genome data…"; reload.disabled = true;
     try {
       if (!id || !/^[A-Za-z0-9_.-]{1,128}$/.test(id)) throw new Error("Genome ID required.");
@@ -26,45 +42,76 @@
       if (!response.ok) throw new Error(response.status === 404 ? "Genome not found." : "Genome files unavailable.");
       const data = await response.json();
       const pageUrl = new URL(location.href); pageUrl.searchParams.set("revision", data.revision); history.replaceState(null, "", pageUrl);
-      const name = data.organism || data.taxonomy.split(";").find(taxon => taxon.startsWith("s__"))?.slice(3) || id;
-      document.title = `${name} · BTED`;
-      if ($("[data-batter-title]")) $("[data-batter-title]").textContent = name;
-      if ($("[data-batter-id]")) $("[data-batter-id]").textContent = name === id ? "" : id;
-      if ($("[data-batter-reference]")) $("[data-batter-reference]").textContent = `Reference sequence: ${data.reference.source}. ${format(data.reference.contigs)} contigs · ${format(data.reference.bases)} bp.`;
+      const species = (data.taxonomy || "").split(";").find(taxon => taxon.startsWith("s__"))?.slice(3) || "";
+      const name = data.organism && data.organism !== id ? data.organism : species;
+      const gem = collection === "gem";
+      const genomeId = data.genome_id || id;
+      const displayId = gem && data.otu_id || id;
+      const accession = !gem || !data.otu_id || /^GC[AF]_\d+\.\d+$/.test(genomeId) ? genomeId : null;
+      const referenceSource = data.reference.source?.replace(/GTDB R207(?:\.0)?/g, "GTDB");
+      document.title = `${name || displayId} · BTED`;
+      if ($("[data-batter-title]")) {
+        $("[data-batter-title]").textContent = name;
+        globalThis.BTEDTaxonText?.set($("[data-batter-title]"), name);
+      }
+      if ($("[data-batter-id]")) $("[data-batter-id]").textContent = displayId;
+      if ($("[data-breadcrumb-genome]")) $("[data-breadcrumb-genome]").textContent = displayId;
+      if ($("[data-batter-reference]")) $("[data-batter-reference]").textContent = `Reference sequence: ${referenceSource}. ${format(data.reference.contigs)} contigs · ${format(data.reference.bases)} bp.`;
+      const set = data.prediction_set;
       const provenance = $("[data-batter-provenance]");
       if (provenance) {
         const heading = document.createElement("h2"), facts = document.createElement("dl");
         heading.textContent = "Reference details";
         const source = ({ "NCBI-RefSeq": "NCBI RefSeq", "NCBI-MAG": "NCBI GenBank", "NCBI-SAG": "NCBI GenBank" })[data.source_collection] || data.source_collection || "Not recorded";
-        const genomeType = ({ MAG: "Metagenome-assembled", SAG: "Single-cell amplified", isolate: "Isolate", environmental: "Environmental", unknown: "Type not recorded" })[data.genome_type] || data.genome_type;
-        for (const [label, value] of [["Genome ID", id], ["Collection", data.collection_label], ["GEM OTU", data.otu_id], ["Genome source", source], ["Reference sequence", data.reference.source], ["Genome type", genomeType], ["Genome size", `${format(data.reference.bases)} bp`], ["Contigs", format(data.reference.contigs)]]) {
+        const rows = collection
+          ? [["Assembly accession", gem && accession && accession !== displayId ? accession : null],
+             ["Contigs", gem ? format(data.reference.contigs) : null]]
+          : [["Genome ID", accession], ["GEM OTU", data.otu_id], ["Genome source", source],
+             ["Reference sequence", referenceSource], ["Genome size", `${format(data.reference.bases)} bp`], ["Contigs", format(data.reference.contigs)]];
+        const qualityFields = [];
+        if (collection) rows.push(["Completeness (CheckM)", "…"], ["Contamination (CheckM)", "…"]);
+        for (const [label, value] of rows) {
           if (!value) continue;
           const item = document.createElement("div"), term = document.createElement("dt"), description = document.createElement("dd");
           term.textContent = label; description.textContent = value; item.append(term, description); facts.append(item);
+          if (label.endsWith("(CheckM)")) qualityFields.push(description);
+        }
+        if (collection) loadQuality(collection, genomeId, qualityFields);
+        if (set?.other?.length || Object.keys(set?.aliases || {}).length) {
+          const item = document.createElement("div"), term = document.createElement("dt"), description = document.createElement("dd");
+          term.textContent = "Prediction coverage";
+          if (set.other?.length) description.textContent = `Not covered: ${set.other.join(", ")}.`;
+          if (set.aliases) for (const [ref, source] of Object.entries(set.aliases)) {
+            if (description.textContent) description.append(document.createElement("br"));
+            description.append(`${ref} in GTDB = ${source} in downloads`);
+          }
+          item.append(term, description); facts.append(item);
         }
         provenance.replaceChildren(heading, facts);
         provenance.hidden = false;
       }
       const taxonomy = $("[data-batter-taxonomy]");
       if (taxonomy) {
-        const header = document.createElement("div"), heading = document.createElement("h2"), source = document.createElement("span"), lineage = document.createElement("dl");
+        const header = document.createElement("div"), heading = document.createElement("h2"), lineage = document.createElement("dl");
         header.className = "taxonomy-heading"; heading.textContent = "Taxonomy";
-        source.append(link(data.taxonomy_label || "GTDB R89 (GEM)", data.taxonomy_url || "https://portal.nersc.gov/GEM/otus/otu_taxonomy.tsv"));
-        header.append(heading, source); lineage.className = "taxonomy-lineage";
+        header.append(heading);
+        if (!gem) header.append(link(collection === "gtdb" ? "GTDB" : data.taxonomy_label || "GTDB", data.taxonomy_url || "https://portal.nersc.gov/GEM/otus/otu_taxonomy.tsv"));
+        lineage.className = "taxonomy-lineage";
         const ranks = Object.fromEntries((data.taxonomy || "").split(";").map(value => value.trim()).map(value => [value.slice(0, 1), value.slice(3)]));
         for (const [key, label] of [["p", "Phylum"], ["c", "Class"], ["o", "Order"], ["f", "Family"], ["g", "Genus"], ["s", "Species"]]) {
           const item = document.createElement("div"), term = document.createElement("dt"), value = document.createElement("dd");
-          term.textContent = label; value.textContent = ranks[key] || "Not assigned"; item.append(term, value); lineage.append(item);
+          term.textContent = label; value.textContent = ranks[key] || "Not recorded"; item.append(term, value); lineage.append(item);
+          if (ranks[key]) globalThis.BTEDTaxonText?.set(value, ranks[key], label.toLowerCase());
         }
         taxonomy.replaceChildren(header, lineage); taxonomy.hidden = false;
       }
       const counts = data.feature_counts || {};
-      if (counts.otu_augmentation_span || counts.rfam_training_span || counts.tes_prediction) {
+      if (!$(".browser-strands") && (counts.otu_augmentation_span || counts.rfam_training_span || counts.tes_prediction)) {
         const legend = document.createElement("div");
         legend.className = "browser-track-legend";
         legend.setAttribute("aria-label", "Track symbols");
-        legend.title = collection ? "Bar: region. Hollow flag: interval 3′ boundary." : "Bar: region. Hollow flag: 3′ boundary. Solid flag: experimental 3′ end.";
-        for (const [kind, label] of [["plus", "+ strand"], ["minus", "− strand"], ["flag", collection ? "Hollow flag: interval 3′ boundary" : "Hollow: region · Solid: experimental"]]) {
+        legend.title = collection ? "Bar: interval. Arrowhead: 3′ end and direction." : "Bar: interval. Arrowhead: 3′ end and direction. Solid flag: experimental transcript 3′ end.";
+        for (const [kind, label] of [["plus", "+ strand"], ["minus", "− strand"], ["markers", collection ? "Arrowhead: interval 3′ end and direction" : "Arrowhead: interval end and direction · Solid flag: experimental transcript 3′ end"]]) {
           const item = document.createElement("span"), swatch = document.createElement("i");
           swatch.className = `track-swatch track-swatch-${kind}`;
           swatch.setAttribute("aria-hidden", "true");
@@ -75,20 +122,24 @@
       const validCount = value => Number.isSafeInteger(value) && value >= 0;
       const hasTrainingCounts = validCount(counts.otu_augmentation_span) && validCount(counts.rfam_training_span);
       const training = hasTrainingCounts ? counts.otu_augmentation_span + counts.rfam_training_span : null;
-      for (const [selector, count] of [["[data-prediction-count]", counts.tes_prediction], ["[data-training-count]", training]]) {
+      for (const [selector, count] of [["[data-prediction-count]", counts.tes_prediction], ["[data-training-count]", training], ["[data-genome-bases]", data.reference.bases], ["[data-genome-contigs]", data.reference.contigs]]) {
         const node = $(selector);
-        node.textContent = validCount(count) ? format(count) : "Not available";
+        if (!node) continue;
+        node.textContent = !validCount(count) ? "Not available" : selector === "[data-genome-bases]" ? String(Number((count / 1e6).toFixed(2))) : format(count);
         node.className = validCount(count) ? "" : "count-missing";
       }
-      $("[data-training-breakdown]").textContent = hasTrainingCounts ? `OTU ${format(counts.otu_augmentation_span)} · Rfam ${format(counts.rfam_training_span)}` : "";
+      if ($("[data-training-breakdown]")) $("[data-training-breakdown]").textContent = hasTrainingCounts ? `OTU ${format(counts.otu_augmentation_span)} · Rfam ${format(counts.rfam_training_span)}` : "";
+      $(".genome-counts")?.setAttribute("aria-busy", "false");
       const downloads = $("[data-batter-downloads]");
       if (downloads) {
         downloads.replaceChildren();
-        for (const [file, label] of [["prediction.gff3.gz", "Predicted regions (GFF3)"], ["prediction.bed.gz", "Predicted regions (BED)"], ["augmentation.gff3.gz", "Augmented regions (GFF3)"], ["reference.fa.gz", "Reference FASTA"], [data.annotation.recovered ? "genes.gff3" : "genes.gff3.gz", "Gene annotation"]]) {
+        for (const [file, label] of [["prediction.gff3.gz", "Predicted terminators (GFF3)"], ["prediction.bed.gz", "Predicted terminators (BED)"], ["augmentation.gff3.gz", "Putative terminators (GFF3)"], ["reference.fa.gz", "Reference FASTA"], [data.annotation.recovered ? "genes.gff3" : "genes.gff3.gz", "Gene annotation"]]) {
           if (!data.browser_files[file] || (file.startsWith("genes") && data.annotation.status !== "matched")) continue;
-          const node = link(label, data.browser_files[file].url); node.className = "button"; downloads.append(node);
+          const node = link(label.replace(/ \([^)]*\)$/, ""), data.browser_files[file].url); node.className = "download-file-link";
+          node.dataset.format = file.replace(/\.gz$/, "").split(".").at(-1).toUpperCase() + (file.endsWith(".gz") ? ".gz" : "");
+          node.referrerPolicy = "no-referrer"; node.rel = "noreferrer"; downloads.append(node);
         }
-        const metadataLink = link("Genome metadata (JSON)", api.href); metadataLink.className = "button"; downloads.append(metadataLink);
+        const metadataLink = link("Genome metadata", api.href); metadataLink.className = "download-file-link"; metadataLink.dataset.format = "JSON"; downloads.append(metadataLink);
       }
       const config = new URL(api); config.pathname += "/config"; config.searchParams.set("revision", data.revision);
       const configResponse = await fetch(config);
@@ -102,18 +153,19 @@
       const frame = $("[data-browser-frame]");
       const trackHeight = browserConfig.defaultSession.views.reduce((height, view) => height + 230 + view.tracks.reduce((sum, track) => sum + (track.type === "ReferenceSequenceTrack" ? 120 : browserConfig.tracks.find(item => item.trackId === track.configuration)?.displays?.[0]?.height || 140), 0), 0);
       $("[data-genome-browser]").style.setProperty("--browser-frame-height", `${Math.min(1500, trackHeight)}px`);
-      root.dataset.assembly = id; frame.dataset.config = config.href; frame.title = `${id} genome browser`; frame.hidden = false;
+      root.dataset.assembly = displayId; frame.dataset.config = config.href; frame.title = `${displayId} genome browser`; frame.hidden = false;
       const full = $("[data-batter-full]") || $(".browser-actions a"); full.href = new URL(`../jbrowse/index.html?config=${encodeURIComponent(config.href)}`, document.baseURI).href; full.hidden = false;
       reload.removeEventListener("click", loadGenome);
       const script = document.createElement("script"); script.src = "../assets/genome-page.js"; document.body.append(script);
     } catch (error) {
+      root.dataset.browserState = "error";
       status.textContent = error.message;
-      for (const selector of ["[data-prediction-count]", "[data-training-count]"]) {
+      for (const selector of ["[data-prediction-count]", "[data-training-count]", "[data-genome-bases]", "[data-genome-contigs]"]) {
         const node = $(selector);
-        if (node?.textContent === "Loading…") node.textContent = "Unavailable";
+        if (node && (!node.textContent || node.textContent === "Loading…")) { node.textContent = "Not available"; node.className = "count-missing"; }
       }
     }
-    finally { reload.disabled = false; }
+    finally { reload.disabled = false; $(".genome-counts")?.setAttribute("aria-busy", "false"); }
   }
   reload.addEventListener("click", loadGenome);
   loadGenome();

@@ -369,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         release_root = Path(args.release_root)
         if not release_root.is_dir() and args.release_root == "data/public/v0.2.0":
-            from scripts.v03_legacy_inputs import legacy_inputs
+            from scripts.archived_release_inputs import legacy_inputs
 
             with legacy_inputs(Path(__file__).resolve().parent.parent) as (_repo, archived_release, _inventory):
                 provenance = build_reference_contig_registry(

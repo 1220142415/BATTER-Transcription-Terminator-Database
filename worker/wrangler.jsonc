@@ -21,9 +21,24 @@
   "vars": {
     "ALLOWED_ORIGIN_HOST": "huggingface.co",
     "BTED_ANALYTICS": "on",
+    "BTED_API_BROWSER_GUARD": "off",
     "BTED_RUNTIME_FIELDS": "on",
     "BTED_D1_ONLY": "on",
-    "BTED_COLLECTION_REVISION": "gtdb57271-gemcds33676-stride1-20261106",
+    "BTED_COLLECTION_REVISION": "canonical-routes-20261219",
+    "BTED_STUDY_COUNTS": {
+      "GCF_000012525.1:42148773": {"raw":1061,"unique":544},
+      "GCF_000277735.2:42156950": {"raw":1734,"unique":1190},
+      "GCF_000195955.2:38418874": {"raw":105,"unique":98,"projected":true},
+      "GCF_000195955.2:42156950": {"raw":1675,"unique":1149,"projected":true},
+      "GCF_000742975.1:40586304": {"raw":796,"unique":779,"contigs":{"NZ_CP008816.1":767,"NZ_CP008814.1":6,"NZ_CP008815.1":6}},
+      "GCF_000006885.1:30517198": {"raw":1864,"unique":1811,"contigs":{"NC_003028.3":1811}},
+      "GCF_000196035.1:40586304": {"raw":862,"unique":860,"contigs":{"NC_003210.1":860}},
+      "GCF_003019785.1:38436569": {"raw":663,"unique":662,"contigs":{"NZ_CP028109.1":662}},
+      "GCF_000015005.1:38418874": {"raw":261,"unique":251,"contigs":{"NC_008596.1":251}},
+      "GCF_000277735.2:38418874": {"raw":121,"unique":114,"contigs":{"NC_018143.2":114}}
+    },
+    "BTED_CURATED_METADATA": "on",
+    "BTED_REFERENCE_PROJECTIONS": "on",
     "BTED_EXPERIMENTAL_V05": "on",
     "BTED_METADATA_REVISION": "9f81698a3cee64f4eaf90b90cd36d640f38d9315",
     "BTED_ANNOTATION_REVISION": "b00d63a7d7105c77e331ff6a2a5f221db5d01942"

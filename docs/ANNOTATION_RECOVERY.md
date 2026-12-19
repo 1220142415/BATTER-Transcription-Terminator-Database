@@ -1,11 +1,15 @@
 # Recovering gene annotations
 
-Current counts are returned separately by each D1 collection. The 2026-10-27 run
-below is separate from the earlier recovery retained later in this document.
+Current coverage and open work are summarized in [current deployment](releases/current.md).
+GTDB recovery is complete: 62,291 assemblies have annotations, including 18,470
+recovered sets. GEM has 12,792 recovered annotations online; the 6,309 non-GEM
+additions described below remain inactive in production.
 
-Current maintenance continues from local `_workspace/outputs/BTED-GTDB-update-2026-10-29/STATUS.md`
-and `live-only-state.json`, as described in [deployment.md](deployment.md).
-The older run checkpoints below are historical records.
+For local task selection, start at `_workspace/PROGRESS.md`, then read the relevant
+batch status and [deployment.md](deployment.md). The dated runs below preserve
+methods, source evidence and their original counts. Their import checkpoints,
+quota interruptions and retired catalogue aliases are historical, not current
+maintenance instructions.
 
 ## GEM-origin recovery — 2026-10-27
 
@@ -63,7 +67,7 @@ The user approved a one-time continuation on 2026-10-28 at 08:10 Asia/Shanghai.
 The runner now uses small batches and measured maintenance stop thresholds, not
 repeated full-database audits. Current and indirect reference/storage dependencies
 remain protected. See the output's `deployment/quota-cause.md`,
-`deployment/maintenance-state.json` and `RUN_STATE.md` for the active checkpoint.
+`deployment/maintenance-state.json` and `RUN_STATE.md` for the checkpoint recorded by that historical run.
 
 Reproduction uses `index_gem_ffn.py`, `recover_gem_cds.py`, `upload_gem_cds.py`
 and `prepare_gem_recovery_registration.py`. The uploader resumes from the remote

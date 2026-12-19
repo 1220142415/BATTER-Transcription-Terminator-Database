@@ -13,15 +13,18 @@
   const shareManual = document.querySelector("[data-share-manual]");
   const browserStatus = document.querySelector("[data-browser-status]");
   const retryBrowser = document.querySelector("[data-retry-browser]");
+  const unclassifiedMarker = document.querySelector("[data-unclassified-marker]");
   const bridgeChannel = "bted-browser-v1";
   let bridgeNonce = "";
   let bridgeReady = false;
   let requestNumber = 0;
   const pending = new Map();
   let loadingTimer;
+  let copiedTimer;
 
   function setBrowserStatus(message) {
     if (browserStatus) browserStatus.textContent = message;
+    root.dataset.browserState = message === "Loading browser…" ? "loading" : message ? "error" : "ready";
   }
 
   function shareMessage(message) {
@@ -77,12 +80,19 @@
     const message = event.data;
     if (event.origin !== window.location.origin || event.source !== frame.contentWindow ||
         message?.channel !== bridgeChannel || message.nonce !== bridgeNonce) return;
+    if (message.type === "cds-availability") {
+      if (unclassifiedMarker) unclassifiedMarker.hidden = message.missing !== true;
+      return;
+    }
+    if (message.type === "ready" || message.type === "resize") {
+      if (Number.isFinite(message.frameHeight) && message.frameHeight >= 300 && message.frameHeight <= 10000) {
+        frame.style.height = `${message.frameHeight + frame.offsetHeight - frame.clientHeight}px`;
+      }
+      if (message.type === "resize") return;
+    }
     if (message.type === "ready") {
       window.clearTimeout?.(loadingTimer);
       bridgeReady = true;
-      if (Number.isFinite(message.frameHeight) && message.frameHeight >= 300 && message.frameHeight <= 10000) {
-        frame.style.height = `${message.frameHeight}px`;
-      }
       setBrowserStatus("");
       if (shareButton) shareButton.disabled = false;
       try {
@@ -123,10 +133,18 @@
       }
     } else if (action === "restore" && message.type === "restored") {
       setShareStatus("Shared view restored.");
+    } else if (action === "view-link" && message.type === "captured") {
+      window.dispatchEvent(new CustomEvent("bted:view-link", { detail: { url: sharedUrl(message.state) } }));
     } else if (action === "capture" && message.type === "captured") {
       const url = sharedUrl(message.state);
       try {
         await navigator.clipboard.writeText(url);
+        const label = shareButton?.querySelector("span");
+        if (label) {
+          label.textContent = "Copied";
+          window.clearTimeout(copiedTimer);
+          copiedTimer = window.setTimeout(() => { label.textContent = "Share view"; }, 2500);
+        }
         if (shareManual) shareManual.hidden = true;
         setShareStatus(`Link copied.${message.hasUserTracks ? " Imported tracks excluded." : ""}`);
       } catch {
@@ -153,9 +171,20 @@
     return params.get("source_id") || "";
   }
 
+  // The quick-start host uses the same validated capture path as Share view.
+  window.addEventListener("bted:request-view-link", () => {
+    if (!bridgeReady) {
+      window.dispatchEvent(new CustomEvent("bted:view-link", { detail: { url: null } }));
+      return;
+    }
+    const id = String(++requestNumber);
+    pending.set(id, "view-link");
+    shareMessage({ type: "capture", id });
+  });
+
   function showSource(sourceId) {
     document.querySelectorAll("[data-source-card]").forEach((card) => {
-      card.classList.toggle("source-highlight", Boolean(sourceId) && card.dataset.sourceCard === sourceId);
+      card.classList.toggle("source-highlight", Boolean(sourceId) && card.dataset.sourceCard.split(" ").includes(sourceId));
     });
   }
 
@@ -187,6 +216,7 @@
     loadingTimer = window.setTimeout?.(() => {
       if (!bridgeReady) setBrowserStatus("Browser loading timed out. Reload to retry.");
     }, 30000);
+    if (unclassifiedMarker) unclassifiedMarker.hidden = true;
     bridgeReady = false;
     bridgeNonce = Math.random().toString(36).slice(2);
     if (shareButton) shareButton.disabled = true;
@@ -194,7 +224,7 @@
     pending.clear();
     const frameParams = new URLSearchParams();
     const configUrl = new URL(frame.dataset.config, browserUrl);
-    configUrl.searchParams.set("v", "42");
+    configUrl.searchParams.set("v", "45");
     frameParams.set("config", configUrl.href);
     frameParams.set("bted_bridge", bridgeNonce);
     ["session", "tracks", "highlight"].forEach((key) => {

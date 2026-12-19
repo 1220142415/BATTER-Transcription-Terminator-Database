@@ -99,7 +99,7 @@ FORBIDDEN_LABEL_PATTERNS = [
     (re.compile(r"\u7ecf\u5b9e\u9a8c\u786e\u8ba4"), "Unsupported evidence claim"),
 ]
 
-REQUIRED_FILES = ["index.html", "sources.html", "catalog.html", "methodology.html", "about.html", "css/style.css"]
+REQUIRED_FILES = ["index.html", "data-notes.html", "usage.html", "css/style.css"]
 HF_RELEASE_BASE_PATTERN = re.compile(
     r"^https://huggingface\.co/datasets/liurulong/terminator/resolve/([0-9a-f]{40})/v0\.3\.0$"
 )
@@ -292,7 +292,7 @@ def validate_v04_release(site_dir: Path, manifest: dict[str, object], problems: 
             problems.append(f"{config_path.relative_to(site_dir).as_posix()} requires exactly one BTED plugin config")
         for plugin in configured_plugins:
             uri = plugin.get("esmUrl") if isinstance(plugin, dict) else None
-            if not isinstance(plugin, dict) or plugin.get("name") != "BTEDTrackPlugin" or uri not in {"plugins/bted-track-plugin.js", "plugins/bted-track-plugin.js?v=46"}:
+            if not isinstance(plugin, dict) or plugin.get("name") != "BTEDTrackPlugin" or uri not in {"plugins/bted-track-plugin.js", "plugins/bted-track-plugin.js?v=78"}:
                 problems.append(f"{config_path.relative_to(site_dir).as_posix()} has invalid BTED plugin config")
             elif not (jbrowse_root / uri.split("?", 1)[0]).is_file():
                 problems.append(f"{config_path.relative_to(site_dir).as_posix()} lacks the BTED plugin file")
@@ -406,13 +406,22 @@ def check_links(path: Path, site_root: Path, rel: str, problems: list[str]) -> N
         target_path = target.split("#", 1)[0].split("?", 1)[0]
         if not target_path:
             continue
-        resolved = (path.parent / target_path).resolve()
+        if target_path.startswith("/"):
+            rel_target = target_path.lstrip("/")
+            resolved = (site_root / rel_target).resolve() if rel_target else (site_root / "index.html").resolve()
+        else:
+            resolved = (path.parent / target_path).resolve()
         try:
             resolved.relative_to(site_root)
         except ValueError:
             problems.append(f"{rel}:{lineno} internal link escapes the site directory: {target}")
             continue
         if not resolved.exists():
+            if resolved.name and (resolved.parent / f"{resolved.name}.html").is_file():
+                continue  # Extensionless canonical route served by Cloudflare Static Assets.
+            route = re.fullmatch(r"(experimental|gtdb|gem)/[A-Za-z0-9_.-]{1,128}", resolved.relative_to(site_root).as_posix())
+            if route and (site_root / route[1] / "genome.html").is_file():
+                continue  # The Worker validates the accession and serves this shared shell.
             # JBrowse is intentionally delivered as a versioned GitHub Release
             # asset and unpacked beside the site during Pages deployment.  The
             # source-only site may therefore contain valid future links before
@@ -510,7 +519,7 @@ def main() -> int:
                 rel, fpath.suffix.lower(), compound_suffix, allowed_v04_paths
             )
             if any(s in FORBIDDEN_EXTENSIONS for s in suffixes) and not (
-                jbrowse_allowed or download_allowed
+                jbrowse_allowed or download_allowed or rel in {"assets/experimental-metadata.tsv", "assets/experimental-publications.tsv"}
             ):
                 problems.append(f"{rel} disallowed file type (raw data/workbook/archive/coordinates)")
             size_limit = MAX_JBROWSE_FILE_BYTES if in_jbrowse else (MAX_DOWNLOAD_FILE_BYTES if in_downloads else MAX_FILE_BYTES)

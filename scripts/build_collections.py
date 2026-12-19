@@ -2,9 +2,10 @@
 import argparse
 import json
 import re
+import shutil
 from pathlib import Path
 
-from build_v0_4_site import browser_actions, esc, genome_content, genome_summary, index_content, page
+from build_site import browser_actions, esc, genome_content, genome_summary, index_content, page
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -12,19 +13,50 @@ ROOT = Path(__file__).resolve().parents[1]
 def collection_nav(current, depth=0):
     prefix = '../' * depth
     return '<nav class="collection-nav" aria-label="Data collections">' + ''.join(
-        f'<a href="{prefix}{key}.html"' + (' aria-current="page"' if key == current else '') + f'>{label}</a>'
-        for key, label in [('experimental', 'Experimental 3′ ends'), ('gtdb', 'GTDB predictions'), ('gem', 'GEM')]) + '</nav>'
+        f'<a href="{prefix}{key}"' + (' aria-current="page"' if key == current else '') + f'>{label}</a>'
+        for key, label in [('experimental', 'Experimental transcript 3′ ends'), ('gtdb', 'GTDB'), ('gem', 'GEM')]) + '</nav>'
+
+
+def write_gem_otu_shards(site):
+    catalogue_path = ROOT / 'data/registry/batter-browser.json'
+    if not catalogue_path.exists():
+        return
+    catalogue = json.loads(catalogue_path.read_text(encoding='utf-8'))
+    shards = [{} for _ in range(32)]
+    seen_otus = set()
+    seen_genomes = set()
+    for row in catalogue['genomes']:
+        genome_id, otu_id = row[0], row[2]
+        if not isinstance(otu_id, str) or not re.fullmatch(r'OTU-\d+', otu_id):
+            raise ValueError(f'Invalid GEM OTU ID for {genome_id}: {otu_id!r}')
+        if otu_id in seen_otus:
+            raise ValueError(f'Duplicate GEM OTU ID: {otu_id}')
+        if genome_id in seen_genomes:
+            raise ValueError(f'Duplicate GEM genome ID: {genome_id}')
+        seen_otus.add(otu_id)
+        seen_genomes.add(genome_id)
+        shard = sum(otu_id.encode('ascii')) % 32
+        shards[shard][otu_id] = genome_id
+    out_dir = site / 'assets' / 'gem-otus'
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for index, mapping in enumerate(shards):
+        (out_dir / f'{index}.json').write_text(
+            json.dumps(mapping, ensure_ascii=True, separators=(',', ':'), sort_keys=True),
+            encoding='utf-8',
+        )
 
 
 def retire_aggregate_directory(site):
-    # Keep bookmarks, not a second directory or its obsolete D1 binding.
-    (site / 'genomes.html').write_text('''<!doctype html><html lang="en"><head><meta charset="utf-8"><title>GEM · BTED</title><meta http-equiv="refresh" content="0;url=gem.html"></head><body><a href="gem.html">Browse GEM</a><script>location.replace("gem.html"+location.search+location.hash)</script></body></html>''', encoding='utf-8')
+    for name in ('genomes.html', 'methodology.html', 'about.html', 'browser.html', 'sources.html', 'catalog.html', 'accession-range-demo.html'):
+        (site / name).unlink(missing_ok=True)
+    for dirname in ('genomes', 'assemblies', 'records'):
+        shutil.rmtree(site / dirname, ignore_errors=True)
     for name in ('genome-directory.json', 'home.js'):
         (site / 'assets' / name).unlink(missing_ok=True)
 
 
 def detail_layout(content, collection):
-    """Keep reference context visible before the browser, with direct section links."""
+    """Keep reference context visible before the browser."""
     content, count = re.subn(r'(<section class="genome-title">.*?</section>)\s*(<section class="genome-summary genome-counts".*?</section>)',
         r'<div class="genome-heading">\1\2</div>', content, count=1, flags=re.S)
     assert count == 1
@@ -32,13 +64,14 @@ def detail_layout(content, collection):
         pattern = r'<section class="genome-overview" data-experimental-overview.*?</section>'
         reference = re.search(pattern, content, re.S).group(0).replace('data-experimental-overview', 'id="genome-overview" data-experimental-overview')
         final_id, final_label = 'genome-studies', 'Studies & downloads'
+        navigation = ''
     else:
         pattern = r'<section class="genome-provenance".*?</section><section class="genome-overview".*?</section>'
         reference = '<div class="genome-reference" id="genome-overview">' + re.search(pattern, content, re.S).group(0) + '</div>'
-        final_id, final_label = 'genome-downloads', 'Data files'
+        final_id, final_label = 'genome-downloads', 'Downloads'
+        navigation = '<nav class="genome-section-nav" aria-label="On this genome page">' + ''.join(
+            f'<a href="#{target}">{label}</a>' for target, label in [('genome-overview', 'Reference & taxonomy'), ('genome-browser', 'Genome browser'), (final_id, final_label)]) + '</nav>'
     content = re.sub(pattern, '', content, count=1, flags=re.S)
-    navigation = '<nav class="genome-section-nav" aria-label="On this genome page">' + ''.join(
-        f'<a href="#{target}">{label}</a>' for target, label in [('genome-overview', 'Reference & taxonomy'), ('genome-browser', 'Genome browser'), (final_id, final_label)]) + '</nav>'
     return content.replace('<section class="browser-panel"', navigation + reference + '<section class="browser-panel"', 1)
 
 
@@ -47,49 +80,64 @@ def build(site, release_root=ROOT / 'data/public/v0.4.0'):
     if not registry_path.exists():
         return
     registry = json.loads(registry_path.read_bytes())
-    cards = ''.join(f'''<article class="collection-card{' collection-card-primary' if key == 'experimental' else ''}" data-collection-card="{key}">
-<h2><a href="{key}.html">{esc(r['label'])} <span aria-hidden="true">↗</span></a></h2>
-<p class="collection-number"><strong data-collection-count>Loading…</strong> <span>genomes</span></p>
-<p>{esc(r['description'])}</p><p class="collection-version" data-collection-taxonomy>Taxonomy · {esc(r['taxonomy_label'])}</p>
-<p class="collection-progress" data-collection-progress></p></article>''' for key in ('experimental', 'gtdb', 'gem') for r in (registry[key],))
-    home = f'''<main class="page-shell collection-home"><section class="collection-hero" aria-label="About BTED"><div class="collection-intro"><p class="eyebrow">BTED · Bacterial Transcript 3′ End Database</p>
-<h1>Bacterial transcript 3′ ends</h1><p>BTED brings together published bacterial transcript 3′ ends, predicted termination regions and augmented regions. Browse genomic regions, view available signal tracks, and download data.</p>
-</div><figure class="hero-diagram"><div class="diagram-heading"><span class="eyebrow">Transcription termination</span></div><img src="assets/termination-motif.svg" width="520" height="310" alt="RNA stem-loop, U-rich tail and transcript 3′ end aligned with a schematic signal peak."><figcaption>Intrinsic termination (schematic).</figcaption></figure></section>
-<section class="collection-cards" aria-label="Data collections">{cards}</section>
-<section class="collection-phyla" data-phylum-explorer aria-labelledby="collection-phyla-heading">
-<div class="collection-phyla-heading"><div><p class="eyebrow">Taxonomy</p><h2 id="collection-phyla-heading">Browse by phylum</h2>
-<p>Ranked by genomes in the selected collection. Counts use that collection's taxonomy and do not combine overlapping releases.</p></div>
-<label>Collection<select data-phylum-collection aria-label="Collection for phylum counts"></select></label></div>
-<p class="collection-phyla-status" data-phylum-status role="status">Loading taxonomy counts…</p>
-<div class="home-phyla-chart" data-phylum-chart aria-label="Genome count by phylum"></div>
-<a class="text-link" data-phylum-link href="gtdb.html">Open selected collection →</a></section>
-<p class="collection-help">Collections are counted separately and may contain overlapping genomes.</p>
-<p data-collections-status role="status"></p><button class="button" data-collections-retry hidden>Retry</button>
-<section class="collection-guide" id="batter-reference"><h2>Sources and methods</h2><p>Jin, Y., Cui, J., Liu, R. et al. <a href="https://doi.org/10.1186/s40168-026-02454-1">Conserved 3′ stem-loop structures enable comprehensive analysis of bacterial transcription termination in metagenomes.</a> <em>Microbiome</em> 14, 222 (2026).</p><div class="home-reference-links"><a class="button" href="https://github.com/xu-research-lab/BATTER">BATTER code ↗</a></div></section></main>'''
-    (site / 'index.html').write_text(page('Home', home, current='home', scripts=('assets/collections.js',)), encoding='utf-8')
+    snapshot = json.loads((ROOT / 'data/registry/home_statistics.json').read_bytes())
+    for item in snapshot['collections']:
+        if item['collection'] == 'gtdb':
+            for field in ('taxonomy_label', 'taxonomy_version', 'description'):
+                item.pop(field, None)
+    snapshot_json = json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
+    home = f'''<main class="page-shell collection-home" data-load-state="loading"><section class="collection-hero" aria-label="About BTED"><div class="collection-intro"><p class="eyebrow">BTED</p>
+<h1>Bacterial Transcript<br>3′ End Database</h1><p>Experimental bacterial transcript 3′-end records, genome-scale predictions and putative terminators.</p></div>
+<div class="home-search"><form data-home-search role="search" autocomplete="off"><label class="visually-hidden" for="home-query">Search species, genome ID or phylum</label><div class="home-search-field"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="home-query" name="q" type="search" maxlength="160" placeholder="Search species, genome ID or phylum…" aria-controls="home-search-results"><button type="button" data-home-clear aria-label="Clear search" hidden>×</button></div><button class="button primary" type="submit">Search <span aria-hidden="true">→</span></button></form>
+<div class="home-examples"><span>Try an example</span><button type="button" data-home-example="GCF_000005845.2">GCF_000005845.2</button><button type="button" data-home-example="GCF_000009045.1">GCF_000009045.1</button><button type="button" data-home-example="" data-home-phylum-example hidden></button></div>
+<section class="home-search-results" id="home-search-results" aria-label="Search results" hidden><div class="home-results-heading"><p data-home-search-status role="status"></p><button type="button" class="text-link" data-home-dismiss>Clear results</button></div><div data-home-matches></div><button class="button" type="button" data-home-search-retry hidden>Retry search</button></section></div>
+<div class="home-metrics" aria-label="Collection statistics"><div><strong data-home-total="experimental" class="data-number">—</strong><span>Experimental transcript 3′-end records</span></div><div><strong data-home-total="gtdb" class="data-number">—</strong><span>GTDB predicted terminators</span></div><div><strong data-home-total="gem" class="data-number">—</strong><span>GEM predicted terminators</span></div><div><strong data-home-total="augmentation" class="data-number">—</strong><span>GEM putative terminators</span></div><a class="home-download-guide" href="data-notes#files"><strong class="home-formats">GFF3 · BED · TSV</strong><span>Download guide <span aria-hidden="true">↗</span></span></a></div>
+</section>
+<section class="collection-phyla" data-phylum-explorer aria-labelledby="home-collections-heading">
+<div class="collection-phyla-heading"><h2 id="home-collections-heading">Collections</h2><div class="home-tabs" role="tablist" aria-label="Collections">{''.join(f'<button type="button" role="tab" id="phylum-tab-{key}" data-phylum-tab="{key}" aria-selected="{str(key == "experimental").lower()}" aria-controls="phylum-panel" tabindex="{0 if key == "experimental" else -1}">{label}</button>' for key, label in [('experimental', 'Experimental transcript 3′ ends'), ('gtdb', 'GTDB'), ('gem', 'GEM')])}</div></div>
+<div id="phylum-panel" class="home-phylum-panel" role="tabpanel" aria-labelledby="phylum-tab-experimental" data-state="loading" aria-busy="true">
+<div class="home-phylum-summary"><dl class="home-collection-stats" data-phylum-summary></dl><a class="button" data-phylum-link href="experimental">Open collection <span aria-hidden="true">→</span></a></div>
+<div class="home-composition"><div class="home-composition-heading"><span data-composition-label>Assemblies by phylum (%)</span><span data-composition-readout aria-live="polite"></span></div><div class="home-stacked-bar" data-composition-bar aria-label="Phylum proportions"></div><div class="home-stacked-legend" data-composition-legend></div></div>
+<div class="home-phylum-toolbar"><div class="home-filter-field"><label class="visually-hidden" for="phylum-filter">Filter phylum</label><input id="phylum-filter" type="search" placeholder="Filter phylum…"><button type="button" data-phylum-clear aria-label="Clear phylum filter" hidden>×</button></div><label for="phylum-sort">Sort by <select id="phylum-sort"><option value="genomes">Assemblies</option><option value="annotations">transcript 3′-end records</option><option value="length">Median assembly length</option><option value="name">Alphabetical (A–Z)</option></select></label></div>
+<div class="home-phylum-scroll" tabindex="0" role="region" aria-label="Phylum statistics"><table class="home-phylum-table"><thead><tr><th scope="col">Phylum</th><th scope="col" data-phylum-unit>Assemblies</th><th scope="col" data-phylum-metric>transcript 3′-end records</th><th scope="col"><span>Assembly length</span><small>Median · Mb</small></th><th scope="col"><span class="visually-hidden">Browse</span></th></tr></thead><tbody data-phylum-rows></tbody></table><div class="home-phylum-skeleton" aria-hidden="true"></div></div>
+<div class="home-phylum-message"><p data-phylum-status role="status"></p><button class="button" type="button" data-phylum-retry hidden>Retry phylum data</button></div>
+<div class="home-phylum-footer"><span data-phylum-count></span><button type="button" class="text-link" data-phylum-more hidden>Show all phyla ↓</button></div></div><div class="collection-feedback"><p data-collections-status role="status"></p><button class="button" data-collections-retry hidden>Retry</button></div></section>
+</main>'''
+    home += '''<dialog class="home-inspect" aria-labelledby="home-inspect-title"><div class="home-inspect-heading"><div><p class="eyebrow" data-inspect-collection></p><h2 id="home-inspect-title"></h2><p data-inspect-organism></p></div><form method="dialog"><button class="button" aria-label="Close genome preview">×</button></form></div><div class="home-inspect-body"><div class="home-inspect-metrics" data-inspect-metrics></div><h3>Available tracks</h3><ul data-inspect-tracks></ul><h3>Source downloads</h3><div class="home-inspect-downloads" data-inspect-downloads></div><p data-inspect-status role="status"></p><button type="button" class="button" data-inspect-retry hidden>Retry downloads</button></div><div class="home-inspect-footer"><a class="button" data-inspect-all>All downloads</a><a class="button primary" data-inspect-open>Open genome browser →</a></div></dialog>'''
+    home += f'<script id="home-statistics" type="application/json">{snapshot_json}</script>'
+    (site / 'index.html').write_text(page('Home', home, current='home', scripts=('assets/homepage.js', 'assets/collections.js')), encoding='utf-8')
     for key, r in registry.items():
-        default_sort = 'endpoints' if key == 'experimental' else 'predictions'
-        content = index_content([], {}, {}, data_sorts=("endpoints", "predictions") if key == "experimental" else ("predictions", "training") if key == "gem" else ("predictions",), source_filter=key == "gem", sequencing_filter=key == "experimental")
-        heading = f'''<div class="page-heading"><div><h1>{esc(r['label'])}</h1><p>{esc(r['description'])}</p></div><a class="text-link" href="methodology.html#organization">Data notes ↗</a></div>
-<div class="collection-meta"><p class="collection-version" data-live-taxonomy="{key}">Taxonomy · {esc(r['taxonomy_label'])}</p><p data-live-collection="{key}" class="collection-progress" role="status">Loading summary…</p></div>'''
+        default_sort = 'annotation' if key == 'gem' else 'accession'
+        content = index_content([], {}, {}, data_sorts=("endpoints", "predictions") if key == "experimental" else ("predictions", "training") if key == "gem" else ("predictions",), source_filter=False, sequencing_filter=key == "experimental", show_organism=key == "experimental", compact=True)
+        heading = f'''<div class="page-heading"><div><h1>{esc(r['label'])}</h1><p>{esc(r['description'])}</p></div><a class="button directory-notes" href="data-notes#organization">Data notes ↗</a></div>
+<div class="collection-meta"><div data-live-collection="{key}" class="collection-progress" data-load-state="loading" role="status" aria-busy="true"><span class="directory-skeleton summary-skeleton" aria-hidden="true"></span><span class="visually-hidden">Loading collection summary</span></div><button type="button" class="button" data-collections-retry hidden>Retry summary</button></div>'''
         content = re.sub(r'<div class="page-heading">.*?</a></div>', lambda _: heading, content, count=1, flags=re.S)
         content = content.replace('<main>', f'<main class="collection-directory" data-directory-collection="{key}">' + collection_nav(key), 1)
-        content = content.replace('data-genome-search-form>', f'data-genome-search-form data-genome-prefix="{key}" data-default-sort="{default_sort}" data-genome-pages="api/collections/{key}/directory?v={r["version"]}" inert>')
-        # Data type is redundant in collection-specific catalogues.
-        # Experimental references all have gene annotations, and genome type
-        # is not consistently curated. Neither is a useful experimental filter.
+        content = content.replace('data-genome-search-form>', f'data-genome-search-form data-genome-prefix="{key}" data-default-sort="{default_sort}" data-await-collection-version="true" data-genome-pages="api/collections/{key}/directory?v={r["version"]}" inert>')
+        if key == 'gem':
+            content = content.replace('<th>Genome source</th>', '<th>Collection</th>')
+            content = content.replace('<th>Annotation</th>', '<th aria-sort="ascending"><button type="button" data-sort="annotation" title="Annotated genomes first, then Genome ID">Annotation</button></th>')
+            content = content.replace('<th aria-sort="ascending"><button type="button" data-sort="accession">', '<th aria-sort="none"><button type="button" data-sort="accession">')
+        # Genome category mixes isolation method and sample origin; keep it out of the filters.
+        hidden_filters = [('Genome type', 'data-genome-type-filter')]
+        if key != 'gem':
+            hidden_filters.append(('Gene annotation', 'data-genome-annotation-filter'))
+        for label, attribute in hidden_filters:
+            content, removed = re.subn(r'\s*<label>' + re.escape(label) + r'<select ' + attribute + r'>.*?</select></label>', '', content, count=1, flags=re.S)
+            assert removed == 1, f'Missing expected filter: {label}'
         if key == 'experimental':
-            for filter_name, attribute in [('Genome type', 'data-genome-type-filter'), ('Gene annotation', 'data-genome-annotation-filter')]:
-                content, removed = re.subn(r'\s*<label>' + re.escape(filter_name) + r'<select ' + attribute + r'>.*?</select></label>', '', content, count=1, flags=re.S)
-                assert removed == 1, f'Missing expected experimental filter: {filter_name}'
-        if key != 'experimental':
+            content = content.replace(f'api/collections/{key}/directory?v={r["version"]}', f'api/collections/{key}/directory?v={r["version"]}&amp;reference_status=unified')
+        else:
             content = content.replace('title="Also searches study titles and PMID"', '')
-        content = content.replace('<option value="unknown">', '<option value="environmental">Environmental</option><option value="unknown">')
-        content = content.replace('<div class="genome-result-count" role="status">', '<p data-genome-load-status role="status">Loading genomes…</p><div class="genome-result-count" role="status" hidden>')
+        if key == 'gem':
+            content = content.replace('Genome ID or species', 'OTU ID, accession or species')
+        result_count = re.search(r'<div class="genome-result-count" role="status">.*?</div>', content).group(0)
+        content = content.replace(result_count, '<div class="directory-load-message"><p data-genome-load-status role="status" aria-live="polite">Loading genomes…</p><button type="button" class="button" data-genome-retry hidden>Retry</button></div>', 1)
+        result_count = result_count.replace('role="status">', 'role="status" hidden>', 1)
         content = content.replace('<tbody data-genome-results>', '<tbody data-genome-results hidden>')
-        pagination = '<div class="batter-pagination"><button class="button" data-genome-prev disabled>Previous</button><span data-genome-page-number></span><button class="button" data-genome-next disabled>Next</button><button class="button" data-genome-retry hidden>Retry</button></div><noscript><p>JavaScript is required to load the catalog.</p></noscript>'
+        pagination = '<div class="batter-pagination">' + result_count + '<div class="genome-page-actions"><button class="button" data-genome-prev disabled>Previous</button><select data-genome-page-number aria-label="Page" disabled></select><button class="button" data-genome-next disabled>Next</button></div></div><noscript><p>JavaScript is required to load the catalog.</p></noscript>'
         content = content.replace('</section>\n</main>', pagination + '</section>\n</main>')
-        (site / f'{key}.html').write_text(page(r['label'], content, current='genomes', scripts=('assets/genome-index.js', 'assets/collections.js')), encoding='utf-8')
+        (site / f'{key}.html').write_text(page(r['label'], content, current='genomes', scripts=('assets/directory-cache.js',) + (('assets/experimental-assemblies.js',) if key == 'experimental' else ()) + ('assets/genome-index.js', 'assets/collections.js')), encoding='utf-8')
         (site / key).mkdir(exist_ok=True)
         if key == 'experimental':
             # One data-free shell serves every active D1 experimental assembly.
@@ -97,46 +145,42 @@ def build(site, release_root=ROOT / 'data/public/v0.4.0'):
             content = re.sub(r'data-config="[^"]*"', 'data-config=""', content)
             content = content.replace('data-live-experimental>', 'data-live-experimental data-collection="experimental">')
             content = content.replace('<p class="breadcrumbs">', collection_nav(key, 1) + '<p class="breadcrumbs">', 1)
-            content = content.replace('href="../genomes.html">Genomes', 'href="../experimental.html">Experimental 3′ ends')
-            content = content.replace('<p class="eyebrow">Reference genome</p>', '<p class="eyebrow">Experimental 3′ ends</p>')
+            content = content.replace('href="../genomes.html">Genomes', 'href="../experimental">Experimental transcript 3′ ends')
+            content = content.replace('<p class="eyebrow">Reference genome</p>', '<p class="eyebrow">Experimental transcript 3′ ends</p>')
             content = detail_layout(content, key)
-            content = content.replace('</main>', '<section class="genome-downloads" data-experimental-predictions hidden></section></main>')
+            content = content.replace('<div data-study-download-list></div>', '<div data-study-download-list></div><div class="prediction-downloads" data-experimental-predictions hidden></div>')
             # URLs are checked against D1 and internally resolve to this shell.
             for legacy in (site / key).glob('GCF_*.html'):
                 legacy.unlink()
             (site / key / 'genome.html').write_text(page(r['label'], content, current='genomes', depth=1,
-                scripts=('../assets/study-metadata.js', '../assets/study-download.js', '../assets/genome-page.js')), encoding='utf-8')
+                scripts=('../assets/experimental-assemblies.js', '../assets/experimental-quality.js', '../assets/study-metadata.js', '../assets/study-download.js', '../assets/genome-page.js')), encoding='utf-8')
         else:
             content = f'''<main class="page-shell genome-page" data-batter-genome data-genome-page data-collection="{key}" data-preserve-default-view="true">
-{collection_nav(key, 1)}<p class="breadcrumbs"><a href="../{key}.html">{esc(r['label'])}</a><span>/</span><span>Genome data</span></p>
-<section class="genome-title"><div><p class="eyebrow">{esc(r['label'])}</p><h1 data-batter-title>Loading genome…</h1><p class="assembly-id" data-batter-id></p></div></section>
-{genome_summary(loading=True)}
+{collection_nav(key, 1)}<p class="breadcrumbs"><a href="../#home-collections-heading">Collections</a><span>/</span><a href="../{key}">{esc(r['label'])}</a><span>/</span><span data-breadcrumb-genome></span></p>
+<section class="genome-title"><div><p class="eyebrow">{esc(r['label'])}</p><h1><span class="genome-accession" data-batter-id></span><em class="genome-organism" data-batter-title></em></h1></div><a class="button" href="#genome-downloads">Downloads ↓</a></section>
+{genome_summary(loading=True, collection=key)}
 <section class="browser-panel" data-genome-browser id="genome-browser"><div class="browser-panel-heading"><div class="browser-panel-title"><h2>Genome browser</h2>{browser_actions()}</div></div>
 <p class="browser-share-status" data-browser-status role="status">Loading genome data…</p><p class="browser-share-status" data-share-status role="status"></p><input class="browser-share-manual" data-share-manual readonly hidden aria-label="Share link">
 <iframe data-browser-frame title="Genome browser" loading="lazy" referrerpolicy="no-referrer" hidden></iframe></section>
 <section class="genome-provenance" data-batter-provenance hidden></section><section class="genome-overview" data-batter-taxonomy hidden></section>
-<section class="genome-downloads" id="genome-downloads"><div><h2>Data files</h2></div><div class="genome-download-actions" data-batter-downloads></div></section></main>'''
+<section class="genome-downloads" id="genome-downloads"><div><h2>Downloads</h2></div><div class="genome-download-actions" data-batter-downloads></div></section></main>'''
             (site / key / 'genome.html').write_text(page(r['label'], detail_layout(content, key), current='genomes', depth=1, scripts=('../assets/batter-browser.js',)), encoding='utf-8')
-    # Make the new default explicit across generated and existing navigation; old shared URLs still work.
-    notes = site / 'methodology.html'
-    if notes.exists():
-        text = notes.read_text(encoding='utf-8')
-        data_notes = '''<section id="organization"><h2>Collections</h2>
-<ul><li><a href="gtdb.html">GTDB predictions</a>: BATTER-TPE results for GTDB R207.0 (2022) assemblies. The directory reports published genomes against the full input set.</li>
-<li><a href="experimental.html">Experimental 3′ ends</a>: 20 reference assemblies with published endpoints, predicted regions and signal tracks. NCBI Taxonomy is the default; GTDB R207.0 mappings are shown separately.</li>
-<li><a href="gem.html">GEM</a>: Predicted and augmented regions from GEM, IMG, NCBI and published studies. GEM OTU taxonomy uses GTDB R89.</li></ul>
-<p>Collections are counted separately; genomes may overlap. Study organism names are reported as published.</p>
-<p>Prediction files may include extra contigs from a matched reference; the genome page shows the scope.</p></section>'''
-        text = re.sub(r'<section id="organization">.*?</section>', lambda _: data_notes, text, count=1, flags=re.S)
-        text = text.replace('href="genomes.html">Browse genomes', 'href="gtdb.html">Browse GTDB predictions')
-        notes.write_text(text, encoding='utf-8')
+    # Normalize navigation links across all generated HTML pages to relative extensionless routes.
     for path in site.rglob('*.html'):
-        if 'jbrowse' in path.relative_to(site).parts:
+        parts = path.relative_to(site).parts
+        if 'jbrowse' in parts:
             continue
+        depth = len(parts) - 1
+        prefix = '../' * depth
+        home_href = prefix or './'
         text = path.read_text(encoding='utf-8')
-        text = re.sub(r'href="((?:\.\./)*)genomes.html">Genomes', r'href="\1gtdb.html">Collections', text)
-        text = re.sub(r'href="((?:\.\./)*)genomes.html" aria-current="page">Genomes', r'href="\1gtdb.html" aria-current="page">Collections', text)
+        text = re.sub(r'href="(?:\.\./)*(?:genomes|gtdb|experimental)\.html"( aria-current="page")?>(?:Genomes|Collections)(?=</a>)',
+            f'href="{prefix}experimental"\\1>Collections', text)
+        text = re.sub(r'href="(?:\.\./)*index\.html(#[^"]*)?"', f'href="{home_href}\\1"', text)
+        text = re.sub(r'href="(?:\.\./)*(?:methodology|data-notes)\.html(#[^"]*)?"', f'href="{prefix}data-notes\\1"', text)
+        text = re.sub(r'href="(?:\.\./)*usage\.html(#[^"]*)?"', f'href="{prefix}usage\\1"', text)
         path.write_text(text, encoding='utf-8')
+    write_gem_otu_shards(site)
     retire_aggregate_directory(site)
 
 
