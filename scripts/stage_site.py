@@ -38,13 +38,33 @@ RUNTIME_FILES = ("index.html", "manifest.json", "favicon.ico", "robots.txt", "ve
 MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
 STAGE_MARKER = ".bted-stage.json"
 SHA_LINE = re.compile(r"^([0-9a-fA-F]{64})(?:\s+\*?(.+))?$")
+DEFAULT_HF_REPO = "liurulong/BTED"
+DEFAULT_HF_REVISION = "f78f65e861019646d7dc3a29be8f90118eca30bf"
+HF_REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+HF_COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
+
+
+def load_hf_layout(repo_root: Path = REPO_ROOT) -> tuple[str, str]:
+    config_path = repo_root / "worker/wrangler.jsonc"
+    repo, revision = DEFAULT_HF_REPO, DEFAULT_HF_REVISION
+    if config_path.is_file():
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+        layout = data.get("vars", {}).get("BTED_HF_LAYOUT", {})
+        if isinstance(layout, dict):
+            repo = str(layout.get("repo") or repo).strip()
+            revision = str(layout.get("revision") or revision).strip()
+    if not HF_REPO_PATTERN.fullmatch(repo) or not HF_COMMIT_PATTERN.fullmatch(revision):
+        raise StageError(f"Invalid BTED_HF_LAYOUT repo/revision: {repo!r} @ {revision!r}")
+    return repo, revision
+
+
 HF_V04_DATA_BASE_PATTERN = re.compile(
-    r"^https://huggingface\.co/datasets/liurulong/terminator/resolve/([0-9a-f]{40})/v0\.4\.0$"
+    r"^https://huggingface\.co/datasets/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/resolve/([0-9a-f]{40})/v0\.4\.0$"
 )
-HF_DATASET_ROOT = "https://huggingface.co/datasets/liurulong/terminator/resolve"
+HF_PUBLIC_REPO, PUBLISHED_REVISION = load_hf_layout()
+HF_DATASET_ROOT = f"https://huggingface.co/datasets/{HF_PUBLIC_REPO}/resolve"
 PUBLISHED_COMMIT = "8132334474a70cc609261fb0dc05011fbfd9e8ef"
-PUBLISHED_REVISION = "eea5b7225975b224a1c837f60c4fa10497fef022"
-V03_SHARED_REVISION = "90651318aedf5a5ca26b8308070927d36fd3d6c9"
+V03_SHARED_REVISION = PUBLISHED_REVISION
 V03_SHARED_BASE_URL = f"{HF_DATASET_ROOT}/{V03_SHARED_REVISION}/v0.3.0"
 V04_BROWSER_ASSET_FIELDS = ("logical_path", "url", "byte_size", "sha256", "revision", "asset_kind")
 class StageError(RuntimeError):
@@ -540,7 +560,7 @@ def normalize_v04_data_base_url(value: str) -> tuple[str, str]:
     match = HF_V04_DATA_BASE_PATTERN.fullmatch(base)
     if not match:
         raise StageError(
-            "v0.4.0 published assets must use https://huggingface.co/datasets/liurulong/terminator/"
+            "v0.4.0 published assets must use https://huggingface.co/datasets/<owner>/<repo>/"
             "resolve/<40-character-commit>/v0.4.0"
         )
     return base, match.group(1)
@@ -556,12 +576,35 @@ def _safe_logical_asset_path(raw: str) -> str:
 
 def _asset_url_revision(url: str) -> tuple[str, str, str] | None:
     match = re.fullmatch(
-        r"https://huggingface\.co/datasets/liurulong/terminator/resolve/([0-9a-f]{40})/(v0\.3\.0|v0\.4\.0|v0\.5\.0)/(.+)",
+        r"https://huggingface\.co/datasets/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/resolve/([0-9a-f]{40})/(v0\.3\.0|v0\.4\.0|v0\.5\.0)/(.+)",
         url,
     )
     if not match:
         return None
     return match.group(1), match.group(2), match.group(3)
+
+
+def verify_experimental_storage_layout(repo_root: Path = REPO_ROOT) -> dict[str, object]:
+    _, layout_revision = load_hf_layout(repo_root)
+    storage_path = repo_root / "data/registry/experimental-storage.json"
+    try:
+        storage = json.loads(storage_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise StageError(f"Could not read experimental storage manifest: {storage_path}") from exc
+    if not isinstance(storage, dict) or storage.get("revision") != layout_revision:
+        raise StageError(
+            f"experimental-storage.json revision {storage.get('revision')!r} does not match "
+            f"BTED_HF_LAYOUT revision {layout_revision!r}"
+        )
+    files = storage.get("files")
+    if not isinstance(files, dict) or not files:
+        raise StageError("experimental-storage.json must define a non-empty files mapping")
+    overrides = sorted(path for path, entry in files.items() if isinstance(entry, dict) and "revision" in entry)
+    if overrides:
+        raise StageError(
+            f"experimental-storage.json must not carry per-file revision overrides (found {len(overrides)}: {overrides[:3]})"
+        )
+    return storage
 
 
 def _resolve_local_v04_asset(logical_path: str, release_root: Path, browser_objects_root: Path) -> Path:
@@ -1292,7 +1335,11 @@ def build_v04_jbrowse_configs(
         view["offsetPx"] = start / bp_per_px
         sequence_track = assemblies[0]["sequence"]
         sequence_track["name"] = "Reference sequence"
-        sequence_track["metadata"] = {"btedAbout": {
+        fasta_uri = sequence_track["adapter"]["fastaLocation"]["uri"]
+        sequence_track["metadata"] = {"btedDownloads": [{
+            "kind": "sequence", "label": "Reference sequence (FASTA)", "url": fasta_uri,
+            "filename": f"{assembly}.reference.fa" + (".gz" if "gziLocation" in sequence_track["adapter"] else ""),
+        }], "btedAbout": {
             "kind": "sequence", "assembly": assembly, "evidence": "NCBI",
             "reference_url": f"https://www.ncbi.nlm.nih.gov/datasets/genome/{quote(assembly)}/",
         }}
@@ -1319,7 +1366,7 @@ def build_v04_jbrowse_configs(
             track["metadata"] = {
                 **(track.get("metadata", {}) if isinstance(track.get("metadata"), dict) else {}),
                 "btedDownloads": [{
-                    "kind": "reference", "label": "Reference annotation GFF3",
+                    "kind": "reference", "label": "Gene annotation (GFF3)",
                     "url": str(annotation_asset["url"]),
                     "filename": f"{assembly}.genes.gff3.gz" if str(annotation_asset["url"]).endswith(".gz") else f"{assembly}.genes.gff3",
                 }] if annotation_asset else [],
@@ -1614,7 +1661,7 @@ def assemble(
                     "sequenceAdapter": assembly.get("sequence", {}).get("adapter") if assembly else None}
             config["plugins"] = [{
                 "name": "BTEDTrackPlugin",
-                "esmUrl": "plugins/bted-track-plugin.js?v=78",
+                "esmUrl": "plugins/bted-track-plugin.js?v=86",
             }]
             config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         # The upstream package also contains v0.2 source configs with relative
@@ -1632,8 +1679,15 @@ def assemble(
         refresh_checksums(package_root)
 
         copy_site_source(temp_stage)
-        shutil.copyfile(browser_objects_root / "endpoint-counts.json",
-                        temp_stage / "assets/experimental-endpoint-counts.json")
+        counts = json.loads((browser_objects_root / "endpoint-counts.json").read_bytes())
+        storage = verify_experimental_storage_layout(REPO_ROOT)
+        # Reuse only counts verified against a coordinate-preserving republication.
+        for row in counts["sources"].values():
+            pin = storage["files"].get(row["logical_path"], {})
+            if pin.get("countsFrom") and pin["countsFrom"] == row["sha256"]:
+                row.update(sha256=pin["sha256"], byte_size=pin["byte_size"])
+        (temp_stage / "assets/experimental-endpoint-counts.json").write_text(
+            json.dumps(counts, separators=(",", ":")), encoding="utf-8")
         v04_revision = normalize_v04_data_base_url(v04_base_url)[1] if v04_base_url else None
         write_data_release_json(temp_stage, assets, v04_revision)
         if not v04_base_url:
@@ -1643,7 +1697,8 @@ def assemble(
         from export_experimental_metadata import stage_metadata
         from build_collections import build as build_collections
         stage_metadata(temp_stage / "assets")
-        shutil.copyfile(REPO_ROOT / "data/registry/home_statistics.json", temp_stage / "assets/home_statistics.json")
+        for asset in ("home_statistics.json", "experimental-storage.json"):
+            shutil.copyfile(REPO_ROOT / "data/registry" / asset, temp_stage / "assets" / asset)
         build_batter_browser(temp_stage, (record["assembly"] for record in release["genomes"]))
         build_collections(temp_stage, release_root)
 

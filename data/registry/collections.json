@@ -1,8 +1,8 @@
 {
   "gtdb": {
-    "version": "202612050000000000000001",
+    "version": "202612230000000000000001",
     "label": "GTDB",
-    "taxonomy_label": "GTDB R207.0 (2022)",
+    "taxonomy_label": "NCBI Taxonomy",
     "reference_revision": "897603723ef8b120a546b852dd6c4b3ccccd6914",
     "total": 62291,
     "source_genome_count": 62291,

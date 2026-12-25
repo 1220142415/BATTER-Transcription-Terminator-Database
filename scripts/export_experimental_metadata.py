@@ -68,12 +68,12 @@ def stage_metadata(assets):
     validate()
     shutil.copyfile(PAPERS, assets / PAPERS.name)
     lines = METADATA.read_text(encoding="utf-8-sig").splitlines()
-    archive_index = lines[0].split("\t").index("raw_data_accessions")
+    columns = lines[0].split("\t")
+    public = [i for i, key in enumerate(columns) if key not in {"sample_strain", "raw_data_accessions"}]
     with (assets / METADATA.name).open("w", encoding="utf-8", newline="") as out:
         for line in lines:
             fields = line.split("\t")
-            del fields[archive_index]
-            out.write("\t".join(fields) + "\n")
+            out.write("\t".join(fields[i] for i in public) + "\n")
 
 
 if __name__ == "__main__":

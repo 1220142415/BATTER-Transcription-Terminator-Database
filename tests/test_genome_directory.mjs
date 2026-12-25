@@ -112,6 +112,9 @@ test('page responses are cached independently, normalized queries hit and invali
     const completePage = await worker.fetch(request(''), env);
     assert.equal(completePage.headers.get('x-bted-cache'), 'HIT');
     assert.equal((await completePage.json()).rows.length, 25);
+    const nextRevPage = await worker.fetch(request(''), { ...env, BTED_COLLECTION_REVISION: 'rev-next' });
+    assert.equal(nextRevPage.headers.get('x-bted-cache'), 'MISS');
+    assert.equal((await nextRevPage.json()).rows.length, 25);
   } finally { globalThis.caches = original; }
 });
 

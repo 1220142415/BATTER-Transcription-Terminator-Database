@@ -199,13 +199,10 @@ def is_published_status(value: object) -> bool:
 
 
 SOURCE_PAGE_CAVEATS = {
-    "BATTER_S1_004": "Sample strain ML76 differs from browser reference NA1000 (CP001340.1).",
     "BATTER_S1_006": "Multiple gene records may share a coordinate.",
     "BATTER_S1_007": "Some 3′ ends may result from RNA processing.",
     "BATTER_S1_008": "Gene associations are counted separately.",
     "BATTER_S1_009": "Experimental files contain study-reported records only.",
-    "BATTER_S1_012": "Sample strain M145 differs from browser reference A3(2).",
-    "BATTER_S1_014": "Sample strain NBRC 108819 differs from browser reference NRRL 18488.",
     "BATTER_S1_015": "Study records counted separately.",
     "BATTER_S1_016": "Species name differs from NCBI; reference sequence matches.",
     "BATTER_S1_017": "Study records counted separately.",
@@ -267,7 +264,7 @@ def page(title: str, content: str, *, current: str = "", scripts: tuple[str, ...
     script_tags = "".join(script_tag(src) for src in (prefix + "assets/taxon-text.js", *scripts))
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Experimental bacterial transcript 3′ ends, BATTER-predicted terminators and putative terminators from the BATTER training dataset."><title>{esc(title)} · BTED</title>
+<meta name="description" content="Experimental bacterial transcript 3′ ends and BATTER-predicted terminators."><title>{esc(title)} · BTED</title>
 <link rel="preload" href="{prefix}assets/fonts/plus-jakarta-sans-normal-400-700-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="{prefix}assets/fonts/newsreader-normal-400-700-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="{prefix}assets/favicon.svg?v={favicon_version}" type="image/svg+xml"><link rel="stylesheet" href="{prefix}css/style.css?v={stylesheet_version}"></head>
@@ -366,7 +363,7 @@ def index_content(genomes: list[dict[str, object]], asset_map: dict[str, dict[st
   <td data-label="Genome ID"><a class="genome-table-name" href="{href}"><code>{esc(assembly)}</code></a></td>
   <td data-label="Genome source">NCBI RefSeq</td>
   {organism_cell}
-  <td data-label="Taxonomy"><span>{esc(genome_taxonomy['phylum'] or 'Not recorded')}</span><small>{esc(genome_taxonomy['genus'] or 'Genus not recorded')}</small></td>
+  <td data-label="Taxonomy"><span>{esc(genome_taxonomy['phylum'] or 'Not assigned')}</span><small>{esc(genome_taxonomy['genus'] or 'Genus not assigned')}</small></td>
   <td data-label="Genome size" data-reference-size title="Genome size">{size_text}</td>
   <td data-label="3′-end data"><div class="genome-data-counts"><span{' hidden' if not endpoint_count else ''} class="genome-evidence experimental{' unavailable' if not endpoint_count else ''}" title="Study-reported transcript 3′-end records"><b>{endpoint_count:,}</b> transcript 3′-end records</span><span{' hidden' if not prediction_count else ''} class="genome-evidence prediction{' unavailable' if not prediction_count else ''}" title="Terminator regions predicted by BATTER"><b data-prediction-count>{prediction_count:,}</b> Predicted terminators</span><span hidden class="genome-evidence training unavailable" title="BATTER training candidates (OTU-derived and Rfam-derived spans); excludes sequence context windows"><b data-augmentation-count>0</b> Putative terminators</span></div></td>
   <td data-label="Annotation"><span class="genome-annotation{' unavailable' if not has_annotation else ''}">{'Available' if has_annotation else 'Not available'}</span></td>
@@ -486,8 +483,8 @@ def genome_content(
 <section class="genome-overview" data-experimental-overview aria-label="Genome overview"></section>
 <section class="genome-studies" id="genome-studies"><div class="section-heading"><h2>Studies</h2><a class="text-link" href="#genome-downloads">Downloads ↓</a></div>
 <p data-study-load-status role="status" aria-live="polite"></p><button class="button" type="button" data-retry-studies hidden>Retry</button><div data-study-cards aria-busy="true"></div></section>
-<section class="study-download-panel" id="genome-downloads" aria-labelledby="study-downloads-heading"><div class="section-heading"><div><h2 id="study-downloads-heading">Downloads</h2><p class="muted" data-download-summary></p></div><button class="button primary" type="button" data-download-genome-package aria-label="Download study data as ZIP" disabled>Download ZIP ↓</button></div>
-<p class="package-status" data-package-status role="status" aria-live="polite"></p><div data-study-download-list></div><div hidden data-study-package-files></div></section></main>'''
+<section class="study-download-panel" id="genome-downloads" aria-labelledby="study-downloads-heading"><div class="section-heading"><div><h2 id="study-downloads-heading">Downloads</h2><p class="muted" data-download-summary></p></div><div class="genome-download-actions"><button class="button primary" type="button" data-download-genome-package aria-label="Download study data as ZIP" disabled>Download ZIP</button><a class="button" data-study-metadata download="metadata.tsv" referrerpolicy="no-referrer" hidden>Metadata (TSV)</a></div></div>
+<p class="package-status" data-package-status role="status" aria-live="polite"></p><div hidden data-study-package-files></div></section></main>'''
     rows: list[dict[str, str]] = genome["metadata_rows"]
     published = [row for row in rows if is_published_status(row.get("release_status"))]
     species = next((row.get("species", "") for row in rows if row.get("species")), "")
@@ -502,7 +499,7 @@ def genome_content(
     if reference_size:
         overview_facts.extend([("Genome size", f"{reference_size[0] / 1e6:.2f}".rstrip("0").rstrip(".") + " Mb"), ("Contigs", f"{reference_size[1]:,}")])
     overview_fields = ''.join(f'<div><dt>{esc(label)}</dt><dd>{esc(value)}</dd></div>' for label, value in overview_facts)
-    taxonomy_fields = ''.join(f'<div><dt>{rank.capitalize()}</dt><dd>{esc(taxonomy.get(rank) or "Not recorded")}</dd></div>' for rank in TAXONOMY_RANKS)
+    taxonomy_fields = ''.join(f'<div><dt>{rank.capitalize()}</dt><dd>{esc(taxonomy.get(rank) or "Not assigned")}</dd></div>' for rank in TAXONOMY_RANKS)
     taxonomy_source = esc(taxonomy.get("taxonomy_source") or "Taxonomy source not recorded")
     if taxonomy.get("taxonomy_url", "").startswith("https://www.ncbi.nlm.nih.gov/Taxonomy/"):
         taxonomy_source = f'<a href="{esc(taxonomy["taxonomy_url"])}" target="_blank" rel="noopener">{taxonomy_source} · TaxID {esc(taxonomy.get("taxid"))}</a>'
@@ -542,7 +539,7 @@ def genome_content(
             source_id = row["source_id"]
             source_has_signal = source_id in signal_sources
             context = source_context.get(source_id, {})
-            context_fields = [("Sequencing methods", _endpoint_assay(row, source_context)), ("Sample strain", context.get("sample_strain")), ("Conditions", context.get("conditions"))]
+            context_fields = [("Sequencing methods", _endpoint_assay(row, source_context)), ("Conditions", context.get("conditions"))]
             replicate = context.get("replicate_label", "")
             if replicate:
                 context_fields.append(("Replicates", replicate + (f' ({context["replicate_type"]})' if context.get("replicate_type") else '')))

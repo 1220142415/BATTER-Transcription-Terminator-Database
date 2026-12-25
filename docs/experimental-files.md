@@ -1,6 +1,6 @@
 # Experimental file formats
 
-The frozen v0.4.0 input component contains **21 registered reference assemblies, 14 publications, 25 source registrations and 29,460 RNA 3′-end records**. S002 is metadata-only in this component, which contributes 20 endpoint-bearing references. It retains 28,399 earlier records and adds 1,061 from the Cascino study. Later pinned supplements bring the current experimental collection to 30 references; see the [current release](releases/current.md) and [source catalogue](SOURCES.md).
+The frozen v0.4.0 input component contains **21 registered reference assemblies, 14 publications, 25 source registrations and 29,460 RNA 3′-end records**. S002 is metadata-only in this component, which contributes 20 endpoint-bearing references. It retains 28,399 earlier records and adds 1,061 from the Cascino study. Later pinned supplements bring the current experimental collection to 29 unified references; see the [current release](releases/current.md) and [source catalogue](SOURCES.md).
 
 ## Files
 
@@ -36,7 +36,7 @@ The original release reuses eight strand-specific BigWig files for S001, S003, S
 
 BigWig display uses visible-window scaling without changing file values. Published experimental endpoints, model predictions and putative terminators have separate counts. See [browser controls](browser-controls.md).
 
-The 74-file v0.4.0 package is at [HF revision eea5b7225975b224a1c837f60c4fa10497fef022](https://huggingface.co/datasets/liurulong/terminator/tree/eea5b7225975b224a1c837f60c4fa10497fef022/v0.4.0). Earlier release bytes remain in [`data/archive/`](../data/archive/).
+The 74-file v0.4.0 package is at [HF revision eea5b7225975b224a1c837f60c4fa10497fef022](https://huggingface.co/datasets/liurulong/BTED/tree/eea5b7225975b224a1c837f60c4fa10497fef022/v0.4.0). Earlier release bytes remain in [`data/archive/`](../data/archive/).
 
 ```sh
 python scripts/validate_experimental_release.py

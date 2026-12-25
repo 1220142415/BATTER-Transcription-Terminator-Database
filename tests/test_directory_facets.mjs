@@ -319,4 +319,56 @@ test('experimental views include only active mapped records before filtering, so
   } finally {fixture.close();}
 });
 
+test('phylum=Unassigned filters empty phylum rows via directory_taxonomy and keeps facets consistent', async () => {
+  const fixture = new DatabaseSync(':memory:');
+  try {
+    for (const migration of ['0005_genome_directory.sql', '0009_collections.sql'])
+      fixture.exec(readFileSync(new URL('../database/migrations/' + migration, import.meta.url), 'utf8'));
+    fixture.exec('CREATE TABLE hf_genome_metadata(revision TEXT,genome_id TEXT,catalogue_row_json TEXT)');
+    const ver = 'd'.repeat(24), stor = 'e'.repeat(24), rev = 'f'.repeat(40);
+    const sum = {
+      total: 4, sources: ['GEM', 'IMG'], phyla: ['P1'], storage_version: stor,
+      counts: { source: { GEM: 2, IMG: 2 }, genome_type: { MAG: 4 }, annotation: { Missing: 4 },
+        phylum: { P1: 2, '': 2 }, dataset: { prediction: 4 } },
+    };
+    fixture.prepare('INSERT INTO hf_directory_releases VALUES(?,?,?,?,?)').run(stor, rev, 'original', '{}', 'loading');
+    fixture.prepare('INSERT INTO hf_directory_releases VALUES(?,?,?,?,?)').run(ver, rev, 'original', JSON.stringify(sum), 'ready');
+    fixture.prepare('INSERT INTO bted_collections VALUES(?,?,?,?,?,?,?)').run('gem', ver, 'GEM', 'GTDB R89 (GEM)', '', 4, 0);
+    for (const [id, src, phylum] of [['G1','GEM','P1'], ['G2','IMG','P1'], ['U1','GEM',''], ['U2','IMG','']]) {
+      fixture.prepare('INSERT INTO hf_directory_genomes(version,genome_id,accession_key,organism_key,organism,source,genome_type,annotation,endpoints,predictions,training,phylum,class,"order",family,genus,species,search_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(stor, id, id, id, id, src, 'MAG', 'Missing', 0, 1, 0, phylum, '', '', '', '', '', id.toLowerCase());
+      fixture.prepare('INSERT INTO hf_genome_metadata VALUES(?,?,?)').run(rev, id, JSON.stringify([id,'000','',id,'MAG',0,0,0,0,'unavailable',1,'',src]));
+    }
+    const logged = [];
+    const localEnv = {
+      BTED_METADATA_REVISION: rev,
+      ASSETS: { fetch: async () => Response.json({ version: ver, reference_revision: rev, annotation_revision: 'original' }) },
+      BTED_DB: { prepare: sql => ({ bind: (...binds) => ({
+        first: async () => { logged.push({ sql, binds }); return fixture.prepare(sql).get(...binds); },
+        all: async () => { logged.push({ sql, binds }); return { results: fixture.prepare(sql).all(...binds) }; },
+      }) }) },
+    };
+    const get = async params => {
+      const r = await worker.fetch(new Request('https://bted.example/api/collections/gem/directory?' + new URLSearchParams({ v: ver, ...params })), localEnv);
+      assert.equal(r.status, 200);
+      return r.json();
+    };
+    const initial = await get({});
+    assert.deepEqual(initial.facets.phylum, ['P1', 'Unassigned']);
+    const before = logged.length;
+    const unassigned = await get({ phylum: 'Unassigned' });
+    assert.equal(unassigned.total, 2);
+    assert.deepEqual(unassigned.rows.map(r => r.batter[0]), ['U1', 'U2']);
+    assert.deepEqual(unassigned.facets.phylum, ['P1', 'Unassigned']);
+    const countQueries = logged.slice(before).filter(q => q.sql.includes('COUNT(*)') && !q.sql.includes('json_group_array'));
+    assert.equal(countQueries.length, 0, 'unassigned single-facet total uses summary.counts.phylum[""]');
+    const pageRead = logged.slice(before).find(q => q.sql.includes('INDEXED BY directory_taxonomy') && q.sql.includes('LIMIT 2'));
+    assert(pageRead, 'unassigned filter uses directory_taxonomy index');
+    const plan = fixture.prepare('EXPLAIN QUERY PLAN ' + pageRead.sql).all(...pageRead.binds);
+    assert(plan.some(r => r.detail.includes('directory_taxonomy (version=? AND phylum=?)')));
+    const scoped = await get({ source: 'IMG' });
+    assert.deepEqual(scoped.facets.phylum, ['P1', 'Unassigned']);
+  } finally { fixture.close(); }
+});
+
 test.after(() => db.close());

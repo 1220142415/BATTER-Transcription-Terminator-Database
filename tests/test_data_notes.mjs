@@ -18,7 +18,7 @@ test("curated links encode the declared reference, location and registered publi
   }
 });
 
-test("static anatomy matches live strand colours, filters and the inclusive Primary zone", () => {
+test("static anatomy matches live strand colours and the inclusive Primary zone", () => {
   const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
   const notes = read("../site/data-notes.html"), css = read("../site/css/style.css"), plugin = read("../jbrowse-plugin/src/plugin.js");
   for (const colour of ["#0f766e", "#be123c"]) {
@@ -26,14 +26,33 @@ test("static anatomy matches live strand colours, filters and the inclusive Prim
     assert(css.includes(colour));
   }
   assert(plugin.includes("get(feature,'bted_primary_class')!='non-primary'"));
-  assert(notes.includes("All sites are shown by default"));
-  assert(notes.includes("Show non-primary sites"));
-  const definition = notes.split('data-concept="3"')[1].split('</tr>')[0];
-  assert.match(definition, /Primary termination sites<\/th>.*Jin et al.*50 nt.*within 128 nt/);
-  assert.match(definition, /1–128 nt downstream of a CDS on the same strand.*strand-specific 3′ boundary/);
-  assert.doesNotMatch(definition, /Term-seq|Rend-seq|functional transcript/);
-  assert(notes.includes("data-cds-end=\"1050\" data-zone-start=\"1051\" data-zone-end=\"1178\""));
-  assert.equal(1178 - 1051 + 1, 128);
+  assert.doesNotMatch(notes, /Show non-primary|hide non-primary|including hidden sites|even when hidden/i);
+  const definition = notes.split('data-concept="1"')[1].split('</tr>')[0];
+  assert.match(definition, /Primary 3′ ends<\/th>.*Transcript 3′ ends and predicted terminators whose 3′ boundary lies 1–128 nt downstream of a coding sequence \(CDS\) on the same strand are classified as primary \(filled symbols\); all others are classified as non-primary \(hollow symbols\)\./);
+  assert.match(definition, /Bacterial transcript 3′ ends cluster shortly downstream of CDSs, and this cutoff is expected to capture most primary termination events.*Jin et al\./);
+  assert.doesNotMatch(definition, /remain unclassified|Term-seq|Rend-seq|functional transcript/i);
+  const header = notes.split('data-track-kind="endpoint">')[1].split('</g>')[0];
+  assert.match(header, />Total 3<\/text>/);
+  assert.doesNotMatch(header, /Primary/i);
+  assert.match(notes, /data-concept="2".*Track counts<\/th>.*Total on the track header shows the count across both strands of the current contig\. Track total in Track menu \(⋮\) → About track shows the count across all contigs in the track\./);
+  const tracks = notes.split('data-track-stack="true">')[1].split('</svg>')[0];
+  assert.doesNotMatch(tracks, /3′ end:|1,\d{3}|\(\d+ nt\)/);
+  assert.deepEqual([...tracks.matchAll(/>(Primary|Non-primary)<\/text>/g)].map(m => m[1]), ['Primary', 'Non-primary', 'Primary']);
+  assert.equal((tracks.match(/>1–128 nt downstream</g) || []).length, 2);
+  for (const [strand, cds, positions] of [['+', 1050, [1100, 1210]], ['-', 1240, [1226]]]) {
+    const lane = notes.split('data-strand="' + strand + '"')[1].split('</g>')[0];
+    const direction = strand === '+' ? 1 : -1;
+    const bounds = [cds + direction, cds + direction * 128].sort((a, b) => a - b);
+    assert(lane.includes('data-cds-end="' + cds + '" data-zone-start="' + bounds[0] + '" data-zone-end="' + bounds[1] + '"'));
+    const flags = [...lane.matchAll(/<path class="anatomy-flag"[^>]+>/g)];
+    assert.equal(flags.length, positions.length);
+    positions.forEach((position, i) => {
+      const distance = (position - cds) * direction;
+      const primary = distance >= 1 && distance <= 128;
+      assert.equal(flags[i][0].includes('fill="none"'), !primary);
+      assert(flags[i][0].includes('d="M' + (40 + (position - 1000) * 3.2) + ' '));
+    });
+  }
   const examples = JSON.parse(read("../site/assets/examples.json"));
   const b = examples.examples.find(e => e.id === "pyrr-neighborhood");
   assert.equal(b.features.find(f => f.type === "experimental_3prime_end").position - b.features.find(f => f.type === "gene").end, 118);
@@ -52,8 +71,7 @@ test("Data types distinguishes experimental positions, conserved structures and 
   assert(!intro.includes('<table'));
   assert(intro.includes('<div><dt>Experimental transcript 3′ ends</dt>'));
   const experimental = intro.split('<dt>Experimental transcript 3′ ends</dt>')[1].split('</dd>')[0];
-  assert(experimental.includes('BTED collects transcript 3′ ends from published studies.'));
-  assert.match(experimental, /Single-nucleotide coordinates.*reported by the original authors or determined by BTED through reanalysis/);
+  assert.equal(experimental, '<dd>All experimental transcript 3′ ends in the current BTED release are derived from published Term-seq, Rend-seq, SEnd-seq, or Nanopore native RNA-seq datasets.');
   const prediction = intro.split('<dt>Predicted terminators</dt>')[1].split('</dd>')[0];
   assert(prediction.includes('genome-wide scans'));
   assert(prediction.includes('BATTER deep-learning model'));
@@ -93,7 +111,11 @@ test("Data notes presents curation as a workflow and cites the original assays",
   for (const [index, [label, doi]] of expectedAssays.entries()) {
     const definition = entries[index][2];
     assert(definition.includes(`href="https://doi.org/${doi}"`), label);
-    assert.match(definition, /et al\., <em>[^<]+<\/em>, \d{4}<\/a>/, label);
+    if (label === 'Nanopore native RNA-seq') {
+      assert.match(definition, /Forquet et al\. \(<em>mBio<\/em>, 2022\)<\/a> added poly\(A\) tails/);
+    } else {
+      assert.match(definition, /et al\., <em>[^<]+<\/em>, \d{4}<\/a>/, label);
+    }
   }
   assert(assays.trimEnd().endsWith('</dl>'));
   for (const removed of ['PMID', '35524564', '39883015', 'longer than 1 kb', 'Rend-seq / 3′-end-seq', 'Herzel', 'Taggart']) {
@@ -132,41 +154,43 @@ test("track callouts match explanations and explanatory copy uses impersonal wor
   const notes = readFileSync(new URL("../site/data-notes.html", import.meta.url), "utf8");
   const manifest = readFileSync(new URL("../site/assets/examples.json", import.meta.url), "utf8");
   const graph = readFileSync(new URL("../site/assets/curation-flow.js", import.meta.url), "utf8");
-  for (let n = 1; n <= 9; n++) {
+  for (let n = 1; n <= 4; n++) {
     assert.equal((notes.match(new RegExp('data-callout="' + n + '"', 'g')) || []).length, 1);
     const conceptRows = [...notes.matchAll(/data-concept="([\d ]+)"/g)];
     assert.equal(conceptRows.filter(row => row[1].split(' ').includes(String(n))).length, 1);
   }
+  assert.doesNotMatch(notes, /data-callout="[5-9]"|data-concept="[5-9]"/);
   assert(notes.includes('data-track-kind="endpoint"'));
   assert(!notes.includes('anatomy-row-label'));
   for (const prose of [notes, manifest, graph]) {
     assert(!/\b(?:we|you)\b|\bCompare\b/i.test(prose));
   }
-  for (const letter of 'ABCDEF') {
+  for (const letter of 'AB') {
     assert.equal((notes.match(new RegExp('data-control-mark="' + letter + '"', 'g')) || []).length, 1);
     assert.equal((notes.match(new RegExp('data-control="' + letter + '"', 'g')) || []).length, 1);
   }
-  for (const label of ['Open track selector', 'Share view', 'Reload', 'JBrowse']) assert(notes.includes(label), label);
+  assert.doesNotMatch(notes, /data-control-mark="[C-F]"|data-control="[C-F]"/);
+  for (const label of ['Open the track selector to add tracks. Click × on a track header to hide it.', 'Track menu (⋮)']) assert(notes.includes(label), label);
   assert(notes.includes('data-control-track-source="true"'));
   assert(notes.includes('data-control-menu-detail="true"'));
   assert(notes.includes('data-track-kind="sequence"'));
   assert(notes.includes('data-sequence-inset="true"'));
-  assert.doesNotMatch(notes, /Reference orientation|Horizontally flip|data-control-mark="G"/);
+  assert.doesNotMatch(notes, /Reference orientation|Horizontally flip|data-control-mark="G"|Open track selector/);
   assert(!notes.includes('Visible region GFF3'));
   assert(notes.includes('data-track-menu-icon="true"'));
   assert(!notes.includes('notes-browser-facts'));
   assert(!notes.includes('duplicate sites on the same strand merged across studies'));
-  assert(notes.includes('data-concept="8"'));
-  assert(notes.includes('data-concept="9"'));
-  const putativeRow = notes.split('data-concept="8"')[1].split('</tr>')[0];
-  const predictedRow = notes.split('data-concept="9"')[1].split('</tr>')[0];
-  assert(putativeRow.includes('Putative terminators') && putativeRow.includes('boundaries of putative terminator regions'));
-  assert.doesNotMatch(putativeRow, /training|GEM|sequence windows/i);
-  assert(predictedRow.includes('Predicted terminators') && predictedRow.includes('BATTER predictions.'));
-  for (const row of [putativeRow, predictedRow]) {
-    assert(row.includes('Arrows mark the 3′ boundaries'));
-    assert(!row.includes('not mapped RNA ends'));
-  }
+  const signalRow = notes.split('data-concept="3"')[1].split('</tr>')[0];
+  const terminatorRow = notes.split('data-concept="4"')[1].split('</tr>')[0];
+  assert(signalRow.includes('Sequencing signals') && signalRow.includes('scaled to the visible window'));
+  assert(notes.includes('>Putative terminator region</text>'));
+  assert(notes.includes('>Predicted terminator region</text>'));
+  assert(notes.includes('data-callout="4"'));
+  const legend = notes.split('aria-label="Diagram legend">')[1].split('</div>')[0];
+  assert.deepEqual([...legend.matchAll(/<\/svg>([^<]+)<\/span>/g)].map(m => m[1]), ['Transcript 3′ end', 'Terminator region']);
+  assert.doesNotMatch(notes, /Region (?:\+ )?3′ boundary/);
+  assert(terminatorRow.includes('Terminator regions') && terminatorRow.includes('Putative and predicted terminators are shown as directed intervals, with the arrowhead at the 3′ end.'));
+  assert.doesNotMatch(terminatorRow, /training|GEM|sequence windows|not mapped RNA ends/i);
   assert(!notes.includes('Regions are shown as horizontal bars'));
 });
 
@@ -174,6 +198,9 @@ test("download formats, bulk downloads and robots policy stay consistent", () =>
   const notes = readFileSync(new URL("../site/data-notes.html", import.meta.url), "utf8");
   const robots = readFileSync(new URL("../site/robots.txt", import.meta.url), "utf8");
   const files = notes.split('<section id="downloads">')[1].split('</section>')[0];
+  assert.doesNotMatch(files, /GFF3 uses|half-open coordinates/);
+  assert(files.includes('Genome pages provide Download ZIP for all files (and Metadata (TSV) for Experimental).'));
+  assert(files.includes('Individual files are available via the track menu (⋮) → Download track data (Visible region or Full file where supported).'));
   assert(files.includes('<div id="bulk-download">'));
   assert(files.includes('href="assets/experimental-metadata.tsv" download'));
   const registry = name => readFileSync(new URL("../data/registry/" + name, import.meta.url), "utf8");
@@ -201,7 +228,7 @@ test("download formats, bulk downloads and robots policy stay consistent", () =>
   assert.equal(papers.length, values("pmid").size);
   assert.deepEqual(new Set(papers.map(r => r.split("\t")[0])), values("pmid"));
   assert.equal(new Set(rows.map(r => r.split("\t")[0] + ":" + r.split("\t")[columns.indexOf("assembly")])).size, rows.length);
-  assert(files.includes('https://huggingface.co/datasets/liurulong/terminator'));
+  assert(files.includes('https://huggingface.co/datasets/liurulong/BTED'));
   assert(!files.includes('Reference taxonomy describes'));
   assert(!files.includes('additional datasets'));
   for (const removed of ['programmatic-access', 'api-routes', 'ai-access', 'ai-prompt', 'curl-example', 'api-guide.md', 'llms.txt']) {

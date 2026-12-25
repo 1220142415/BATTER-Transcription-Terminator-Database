@@ -57,6 +57,10 @@ test("unregistered files, traversal, methods and malformed ranges fail before or
  assert.equal((await request("/api/experimental-v05/files?path=genomes/experimental-only/missing")).status,404);
  assert.equal((await request("/api/experimental-v05/files?path=genomes/experimental-only/../private")).status,400);
  assert.equal((await request("/api/experimental-v05/assemblies",{method:"POST"})).status,405);
+ const retired=await request("/api/experimental-v05/assemblies");
+ assert.equal(retired.status,410);
+ assert.equal(retired.headers.get("cache-control"),"no-store");
+ assert.equal((await retired.json()).error,"endpoint_retired");
  assert.equal((await request(`/experimental/${id}`,{method:"POST"})).status,405);
  const path=encodeURIComponent(prefix+"/reference/reference.fa.gz");
  assert.equal((await request("/api/experimental-v05/files?path="+path,{headers:{range:"bytes=1-2,4-5"}})).status,416);

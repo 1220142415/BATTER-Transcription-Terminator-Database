@@ -21,7 +21,7 @@ The Cloudflare Worker uses D1 for live descriptions. Experimental HTML contains 
 
 Use the exact assembly version and registered contigs. Unified references are the public browsing scope. Retain original coordinate files and mappings for provenance; do not add a separate public page or transfer original-reference signals to a different assembly. Classification of projected endpoints uses the target reference.
 
-Use the default NCBI taxonomy and independent supplementary GTDB records. Never fill missing ranks from a different version. See [classification keys](COLLECTIONS.md#classification-records-and-defaults).
+Display only the NCBI classification. Preserve supplementary records for provenance. Never fill missing ranks from a different version. See [classification keys](COLLECTIONS.md#classification-records-and-defaults).
 
 ## Computational references
 
@@ -31,7 +31,9 @@ For shared prediction sets preserve `gtdb_prediction_sets`, contig aliases and c
 
 ## Study context
 
-One publication on one unified assembly is one dataset. Use [curated registry rows](../database/README.md#refresh-experimental-downloads) for bulk and assembly TSVs, and current D1 source and publication metadata for study cards. Keep sample strain distinct from reference strain. Report the endpoint assay, not every assay used in the paper. Signal conditions describe the displayed BigWig only.
+One publication on one unified assembly is one dataset. Study cards, endpoint track details and public TSVs use the [curated conditions](../database/README.md#refresh-experimental-downloads) for that PMID and assembly. List the reported growth phases, media, treatments or experimental groups, separated by semicolons. These conditions describe the dataset, not individual endpoints. Keep sample preparation and data processing in the source documentation. Signal conditions describe only the sample or group represented by the displayed BigWig.
+
+Use current D1 source and publication metadata for study cards. Omit sample strain from study cards and public TSVs. Keep the reference strain in the assembly overview. Report the endpoint assay, not every assay used in the paper.
 
 When merging multiple sources, register the GFF3, compressed GFF3/TBI, BED and source-record mapping under `genomes/experimental-only/<accession>/studies/<paper-key>/merged/`. Set the same `metadata_json.publication_endpoints` on every participating source, including all source IDs, publication identity, raw and unique counts, contig counts and paths. Preserve original files.
 

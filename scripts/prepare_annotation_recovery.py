@@ -15,7 +15,7 @@ MANIFEST_PATH = 'v0.5.0/catalogues/annotation-recovery.json'
 def annotation_path(genome, batch):
     if not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', genome) or not re.fullmatch(r'\d{3}', batch):
         raise ValueError('invalid_genome_or_batch')
-    return f'{PREFIX}/batter-{batch}/{genome}/annotations/recovered/genes.gff3'
+    return f'{PREFIX}/batter-{batch}/{genome}/annotations/genes.gff3'
 
 
 def prepare(audit_root, output):

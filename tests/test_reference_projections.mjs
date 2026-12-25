@@ -52,7 +52,9 @@ test('projected tracks keep target classification and do not double-count source
   assert.equal(data.projected_studies[0].coordinate_projection.source_assembly,source);
   assert.equal(data.projected_studies[0].signals.length,0);
   assert.deepEqual(data.study_view,{record_count:14,study_count:2});
-  assert.equal(data.downloads.length,3);
+  assert.equal(data.downloads.length,2);
+  assert.deepEqual(data.projected_studies[0].coordinate_projection.downloads.map(d=>d.label),['GFF3','BED']);
+  assert.doesNotMatch(JSON.stringify(data),/map_url|assets\/mapping/);
   assert(data.downloads.every(d=>d.bytes===128 && d.pmid===group.pmid && d.original_reference===source));
   assert(data.downloads.every(d=>d.path.includes('/projections/'+source+'/PMID_'+group.pmid+'/')));
   const config={assemblies:[{name:'target',sequence:{adapter:{type:'IndexedFastaAdapter'}}}],tracks:[{trackId:'native',metadata:{btedAbout:{kind:'endpoint'}},assemblyNames:['target'],adapter:{type:'Gff3Adapter'},displays:[]}],defaultSession:{views:[{tracks:[]}]}};
@@ -62,6 +64,9 @@ test('projected tracks keep target classification and do not double-count source
   const mapped=config.tracks[1];assert.equal(mapped.metadata.source_record_count,4);assert.equal(mapped.metadata.record_count,3);
   assert.equal(mapped.name,'PMID 12345678 · Term-seq');
   assert.equal(mapped.metadata.original_assembly,source);assert.equal(mapped.adapter.gffGzLocation.uri,'https://bted.test/api/assets/gff');
+  assert.equal(mapped.adapter.index.location.uri,'https://bted.test/api/assets/tbi');
+  assert.equal(mapped.metadata.btedDownloads.length,2);
+  assert.doesNotMatch(JSON.stringify(config),/assets\/mapping|Original-coordinate mapping/);
   helpers.applyPrimaryEndpointClassification(config,{type:'Gff3TabixAdapter',gffGzLocation:{uri:'target-cds'}});
   assert.equal(mapped.adapter.annotationAdapter.gffGzLocation.uri,'target-cds');
   assert.equal(mapped.adapter.endpointAdapter.type,'Gff3TabixAdapter');

@@ -100,14 +100,34 @@ FORBIDDEN_LABEL_PATTERNS = [
 ]
 
 REQUIRED_FILES = ["index.html", "data-notes.html", "usage.html", "css/style.css"]
+DEFAULT_HF_REPO = "liurulong/BTED"
+DEFAULT_HF_REVISION = "f78f65e861019646d7dc3a29be8f90118eca30bf"
+
+
+def _load_hf_layout(repo_root: Path | None = None) -> tuple[str, str]:
+    root = repo_root or Path(__file__).resolve().parent.parent
+    config_path = root / "worker/wrangler.jsonc"
+    repo, revision = DEFAULT_HF_REPO, DEFAULT_HF_REVISION
+    if config_path.is_file():
+        try:
+            data = json.loads(config_path.read_text(encoding="utf-8"))
+            layout = data.get("vars", {}).get("BTED_HF_LAYOUT", {})
+            if isinstance(layout, dict):
+                repo = str(layout.get("repo") or repo).strip()
+                revision = str(layout.get("revision") or revision).strip()
+        except (OSError, json.JSONDecodeError):
+            pass
+    return repo, revision
+
+
 HF_RELEASE_BASE_PATTERN = re.compile(
-    r"^https://huggingface\.co/datasets/liurulong/terminator/resolve/([0-9a-f]{40})/v0\.3\.0$"
+    r"^https://huggingface\.co/datasets/(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/resolve/([0-9a-f]{40})/v0\.3\.0$"
 )
 HF_RESOLVE_URL_PATTERN = re.compile(
     r"https://huggingface\.co/datasets/[^\s\"'<>]+/resolve/[^\s\"'<>]+"
 )
-V03_SHARED_REVISION = "90651318aedf5a5ca26b8308070927d36fd3d6c9"
-HF_DATASET_PREFIX = "https://huggingface.co/datasets/liurulong/terminator/resolve"
+HF_PUBLIC_REPO, V03_SHARED_REVISION = _load_hf_layout()
+HF_DATASET_PREFIX = f"https://huggingface.co/datasets/{HF_PUBLIC_REPO}/resolve"
 
 
 class LinkCollector(HTMLParser):
@@ -292,7 +312,7 @@ def validate_v04_release(site_dir: Path, manifest: dict[str, object], problems: 
             problems.append(f"{config_path.relative_to(site_dir).as_posix()} requires exactly one BTED plugin config")
         for plugin in configured_plugins:
             uri = plugin.get("esmUrl") if isinstance(plugin, dict) else None
-            if not isinstance(plugin, dict) or plugin.get("name") != "BTEDTrackPlugin" or uri not in {"plugins/bted-track-plugin.js", "plugins/bted-track-plugin.js?v=78"}:
+            if not isinstance(plugin, dict) or plugin.get("name") != "BTEDTrackPlugin" or uri not in {"plugins/bted-track-plugin.js", "plugins/bted-track-plugin.js?v=86"}:
                 problems.append(f"{config_path.relative_to(site_dir).as_posix()} has invalid BTED plugin config")
             elif not (jbrowse_root / uri.split("?", 1)[0]).is_file():
                 problems.append(f"{config_path.relative_to(site_dir).as_posix()} lacks the BTED plugin file")
@@ -346,7 +366,7 @@ def validate_fixed_hf_release(site_dir: Path, problems: list[str]) -> set[str]:
     revision = manifest.get("revision") if isinstance(manifest, dict) else None
     match = HF_RELEASE_BASE_PATTERN.fullmatch(base or "") if isinstance(base, str) else None
     if not match or release_version != "v0.3.0" or revision != match.group(1):
-        problems.append("assets/data-release.json must pin a liurulong/terminator v0.3.0 commit")
+        problems.append("assets/data-release.json must pin a Hugging Face dataset v0.3.0 commit")
         return set()
 
     expected_prefix = f"{base}/"
@@ -381,6 +401,48 @@ def validate_fixed_hf_release(site_dir: Path, problems: list[str]) -> set[str]:
     if (site_dir / "downloads").exists():
         problems.append("Do not duplicate data downloads; generate the HF manifest and external links")
     return set()
+
+
+def validate_experimental_storage(
+    site_dir: Path,
+    problems: list[str],
+    expected_revision: str | None = None,
+) -> None:
+    storage_path = site_dir / "assets/experimental-storage.json"
+    try:
+        storage = json.loads(storage_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        problems.append("Missing or unreadable assets/experimental-storage.json")
+        return
+    revision = storage.get("revision") if isinstance(storage, dict) else None
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        problems.append("assets/experimental-storage.json must pin a 40-character commit revision")
+    elif expected_revision and revision != expected_revision:
+        problems.append(
+            f"assets/experimental-storage.json revision {revision} does not match expected {expected_revision}"
+        )
+    files = storage.get("files") if isinstance(storage, dict) else None
+    if not isinstance(files, dict) or not files:
+        problems.append("assets/experimental-storage.json must contain a non-empty files mapping")
+        return
+    for key, entry in files.items():
+        if not isinstance(key, str) or not key or key.startswith("/") or ".." in Path(key).parts:
+            problems.append(f"assets/experimental-storage.json contains invalid logical key: {key!r}")
+            continue
+        if not isinstance(entry, dict):
+            problems.append(f"assets/experimental-storage.json entry must be an object: {key}")
+            continue
+        mapped_path = entry.get("path")
+        if not isinstance(mapped_path, str) or not mapped_path.startswith("experimental/") or ".." in Path(mapped_path).parts:
+            problems.append(f"assets/experimental-storage.json contains invalid path for {key}: {mapped_path!r}")
+        if "revision" in entry:
+            problems.append(f"assets/experimental-storage.json must not contain per-file revision override: {key}")
+        sha256 = entry.get("sha256")
+        byte_size = entry.get("byte_size")
+        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            problems.append(f"assets/experimental-storage.json has invalid sha256: {key}")
+        if not isinstance(byte_size, int) or isinstance(byte_size, bool) or byte_size < 0:
+            problems.append(f"assets/experimental-storage.json has invalid byte_size: {key}")
 
 
 def is_pinned_jbrowse_vendor_asset(rel: str) -> bool:
@@ -497,6 +559,8 @@ def main() -> int:
     # Worker artifact does and must carry the same fixed HF revision.
     if (site_dir / "jbrowse").is_dir():
         allowed_v04_paths = validate_fixed_hf_release(site_dir, problems)
+    if (site_dir / "assets/experimental-storage.json").is_file():
+        validate_experimental_storage(site_dir, problems, expected_revision=V03_SHARED_REVISION)
 
     for root, _dirs, files in os.walk(site_dir):
         for fname in files:

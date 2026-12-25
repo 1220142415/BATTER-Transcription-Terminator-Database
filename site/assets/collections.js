@@ -71,7 +71,7 @@
     } catch {
       document.querySelector("[data-genome-search-form]")?.dispatchEvent(new CustomEvent("bted:collection-error"));
       setState("error");
-      if (status) status.textContent = "Collection counts are unavailable. You can still browse the collections.";
+      if (status) status.textContent = "Collection counts are unavailable. Collection directories remain accessible.";
       document.querySelectorAll("[data-live-collection]").forEach(node => { node.textContent = "Collection summary unavailable."; node.dataset.loadState = "error"; node.setAttribute("aria-busy", "false"); });
       if (retry) retry.hidden = false;
     }

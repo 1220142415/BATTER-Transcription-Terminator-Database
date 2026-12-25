@@ -93,14 +93,18 @@
       const taxonomy = $("[data-batter-taxonomy]");
       if (taxonomy) {
         const header = document.createElement("div"), heading = document.createElement("h2"), lineage = document.createElement("dl");
-        header.className = "taxonomy-heading"; heading.textContent = "Taxonomy";
+        const classifications = data.classifications;
+        const ncbi = classifications?.default_system === "ncbi" && classifications.records.find(
+          record => record.system === "ncbi" && record.taxonomy_version === classifications.default_version);
+        header.className = "taxonomy-heading"; heading.textContent = ncbi ? "NCBI Taxonomy" : "Taxonomy";
         header.append(heading);
-        if (!gem) header.append(link(collection === "gtdb" ? "GTDB" : data.taxonomy_label || "GTDB", data.taxonomy_url || "https://portal.nersc.gov/GEM/otus/otu_taxonomy.tsv"));
+        if (ncbi?.tax_id) header.append(link("TaxID " + ncbi.tax_id + " ↗", ncbi.source_url));
+        else if (!gem && !ncbi) header.append(link(collection === "gtdb" ? "GTDB" : data.taxonomy_label || "GTDB", data.taxonomy_url || "https://portal.nersc.gov/GEM/otus/otu_taxonomy.tsv"));
         lineage.className = "taxonomy-lineage";
         const ranks = Object.fromEntries((data.taxonomy || "").split(";").map(value => value.trim()).map(value => [value.slice(0, 1), value.slice(3)]));
         for (const [key, label] of [["p", "Phylum"], ["c", "Class"], ["o", "Order"], ["f", "Family"], ["g", "Genus"], ["s", "Species"]]) {
           const item = document.createElement("div"), term = document.createElement("dt"), value = document.createElement("dd");
-          term.textContent = label; value.textContent = ranks[key] || "Not recorded"; item.append(term, value); lineage.append(item);
+          term.textContent = label; value.textContent = ranks[key] || (ncbi ? "Not assigned" : "Not recorded"); item.append(term, value); lineage.append(item);
           if (ranks[key]) globalThis.BTEDTaxonText?.set(value, ranks[key], label.toLowerCase());
         }
         taxonomy.replaceChildren(header, lineage); taxonomy.hidden = false;
@@ -130,18 +134,28 @@
       }
       if ($("[data-training-breakdown]")) $("[data-training-breakdown]").textContent = hasTrainingCounts ? `OTU ${format(counts.otu_augmentation_span)} · Rfam ${format(counts.rfam_training_span)}` : "";
       $(".genome-counts")?.setAttribute("aria-busy", "false");
-      const downloads = $("[data-batter-downloads]");
-      if (downloads) {
-        downloads.replaceChildren();
-        for (const [file, label] of [["prediction.gff3.gz", "Predicted terminators (GFF3)"], ["prediction.bed.gz", "Predicted terminators (BED)"], ["augmentation.gff3.gz", "Putative terminators (GFF3)"], ["reference.fa.gz", "Reference FASTA"], [data.annotation.recovered ? "genes.gff3" : "genes.gff3.gz", "Gene annotation"]]) {
-          if (!data.browser_files[file] || (file.startsWith("genes") && data.annotation.status !== "matched")) continue;
-          const node = link(label.replace(/ \([^)]*\)$/, ""), data.browser_files[file].url); node.className = "download-file-link";
-          node.dataset.format = file.replace(/\.gz$/, "").split(".").at(-1).toUpperCase() + (file.endsWith(".gz") ? ".gz" : "");
-          node.referrerPolicy = "no-referrer"; node.rel = "noreferrer"; downloads.append(node);
-        }
-        const metadataLink = link("Genome metadata", api.href); metadataLink.className = "download-file-link"; metadataLink.dataset.format = "JSON"; downloads.append(metadataLink);
+      root.dataset.assembly = displayId;
+      api.searchParams.set("revision", data.revision);
+      const packageFiles = $("[data-genome-package-files]");
+      if (packageFiles) {
+        const names = ["reference.fa.gz", "prediction.gff3.gz", "prediction.bed.gz", "augmentation.gff3.gz"];
+        if (data.annotation.status === "matched") names.push(data.annotation.recovered ? "genes.gff3" : "genes.gff3.gz");
+        const files = names.filter(name => data.browser_files[name]).map(name => {
+          const url = new URL(api);
+          url.pathname += "/files/" + name;
+          if (collection === "gtdb") url.searchParams.set("asset_revision", data.browser_files[name].revision || data.asset_revision);
+          return [name === "augmentation.gff3.gz" ? "putative.gff3.gz" : name, url.href];
+        });
+        packageFiles.replaceChildren(...files.map(([name, url]) => {
+          const file = link(name, url);
+          file.dataset.packageFile = "";
+          file.dataset.zipPath = displayId + "/" + name;
+          return file;
+        }));
+        $("[data-download-summary]").textContent = files.length + " files";
+        $("[data-download-genome-package]").disabled = false;
       }
-      const config = new URL(api); config.pathname += "/config"; config.searchParams.set("revision", data.revision);
+      const config = new URL(api); config.pathname += "/config";
       const configResponse = await fetch(config);
       if (!configResponse.ok) throw new Error("Browser files unavailable.");
       const browserConfig = await configResponse.json();
@@ -153,10 +167,10 @@
       const frame = $("[data-browser-frame]");
       const trackHeight = browserConfig.defaultSession.views.reduce((height, view) => height + 230 + view.tracks.reduce((sum, track) => sum + (track.type === "ReferenceSequenceTrack" ? 120 : browserConfig.tracks.find(item => item.trackId === track.configuration)?.displays?.[0]?.height || 140), 0), 0);
       $("[data-genome-browser]").style.setProperty("--browser-frame-height", `${Math.min(1500, trackHeight)}px`);
-      root.dataset.assembly = displayId; frame.dataset.config = config.href; frame.title = `${displayId} genome browser`; frame.hidden = false;
+      frame.dataset.config = config.href; frame.title = `${displayId} genome browser`; frame.hidden = false;
       const full = $("[data-batter-full]") || $(".browser-actions a"); full.href = new URL(`../jbrowse/index.html?config=${encodeURIComponent(config.href)}`, document.baseURI).href; full.hidden = false;
       reload.removeEventListener("click", loadGenome);
-      const script = document.createElement("script"); script.src = "../assets/genome-page.js"; document.body.append(script);
+      const script = document.createElement("script"); script.src = root.dataset.genomePageScript || "../assets/genome-page.js"; document.body.append(script);
     } catch (error) {
       root.dataset.browserState = "error";
       status.textContent = error.message;

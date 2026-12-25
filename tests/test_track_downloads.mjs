@@ -40,6 +40,8 @@ test('track download addresses include registered GTDB, experimental and recover
     for(const path of ['GTDB-TES-predictions/genomes/0000/GCA_000173095.1/predictions/prediction.gff3.gz',
       'genomes/experimental-only/GCF_040166795.1/predictions/BATTER-TPE-20261104/prediction.bed',
       'genomes/experimental-only/GCF_040166795.1/studies/PMID_123/merged/endpoints.gff3',
+      'genomes/batter-000/GCA_002697665.1/annotations/genes.gff3',
+      'genomes/batter-000/GCF_000006605.1/annotations/genes.gff3.gz',
       'genomes/batter-000/GCA_002697665.1/annotations/recovered/genes.gff3']) {
       assert.equal(plugin.downloadUrl(pinned+path),pinned+path);
       assert.equal(plugin.downloadUrl((pinned+path).replace('a'.repeat(40),'main')),'');
@@ -66,8 +68,13 @@ test('prediction menu downloads whole files; regional endpoint downloads decode 
     if(name==='@jbrowse/core/configuration')return {readConfObject:x=>x,getConf:(x,key)=>x[key]};
     if(name==='@jbrowse/core/util')return {
       getContainingTrack:display=>display.track,
-      getContainingView:()=>({displayedRegions:[{}],width:10,pxToBp:px=>({refName:'ref',coord:9+px})}),
-      getSession:()=>({queueDialog:factory=>{dialog=factory(()=>{closed++;});}}),
+      getContainingView:()=>({displayedRegions:[{assemblyName:'test'}],width:10,roundedDynamicBlocks:[{refName:'ref',start:9,end:19}]}),
+      getRpcSessionId:()=> 'test',
+      getSession:()=>({rpcManager:{async call(id,method,{region}) {
+        assert.equal(method,'CoreGetSequence');
+        assert.deepEqual(region,{assemblyName:'test',refName:'ref',start:9,end:19});
+        return 'ACGTACGTAA';
+      }},queueDialog:factory=>{dialog=factory(()=>{closed++;});}}),
       fetchAndMaybeUnzipText:async handle=>{unzipCalls++;return gunzipSync(await handle.readFile()).toString();},
     };
     if(name==='@jbrowse/core/ui')return {Dialog(){}};
@@ -77,10 +84,10 @@ test('prediction menu downloads whole files; regional endpoint downloads decode 
   addToExtensionPoint(name,callback){if(name==='Core-extendPluggableElement')extend=callback;}};
   function menu(kind) {
     const display={track:{configuration:{metadata:{btedAbout:{kind}}},metadata:{btedDownloads:[{
-      kind,label:'Prediction or endpoint GFF3',filename:'test.gff3.gz',url:'https://bted.test/api/registered.gff3.gz'}]}},
+      kind,label:kind,filename:kind==='sequence'?'test.fa.gz':'test.gff3.gz',url:'https://bted.test/api/registered.gff3.gz'}]}},
       activeFilters:()=>[],trackMenuItems:()=>[]};
     let views;
-    extend({name:'LinearBasicDisplay',stateModel:{extend(fn){views=fn(display).views;return this;}}});
+    extend({name:kind==='sequence'?'LinearReferenceSequenceDisplay':'LinearBasicDisplay',stateModel:{extend(fn){views=fn(display).views;return this;}}});
     return views.trackMenuItems();
   }
   function nodes(tree) {return [tree,...(tree?.children||[]).flat(Infinity).filter(x=>x&&typeof x==='object').flatMap(nodes)];}
@@ -89,14 +96,26 @@ test('prediction menu downloads whole files; regional endpoint downloads decode 
     const prediction=menu('prediction').find(x=>x.label==='Download track data');
     assert(prediction,'Prediction tracks must expose their registered downloads');
     prediction.onClick();
-    const whole=nodes(dialog[0](dialog[1])).find(n=>n.tag==='button'&&n.children.includes('Whole file'));
+    const whole=nodes(dialog[0](dialog[1])).find(n=>n.tag==='button'&&n.children.includes('Full file'));
     await whole.props.onClick();
     assert.equal(closed,1);assert.deepEqual(Buffer.from(await lastBlob.arrayBuffer()),bytes);
     menu('endpoint').find(x=>x.label==='Download track data').onClick();
-    const visible=nodes(dialog[0](dialog[1])).find(n=>n.tag==='button'&&n.children.includes('Visible region GFF3'));
+    const visible=nodes(dialog[0](dialog[1])).find(n=>n.tag==='button'&&n.children.includes('Visible region'));
     await visible.props.onClick();
     assert.equal(closed,2,errors.join('; '));assert.equal(unzipCalls,1);
     const text=await lastBlob.text();assert.match(text,/ID=keep/);assert.doesNotMatch(text,/ID=outside/);
+    for (const kind of ['sequence','reference']) {
+      for (const action of ['Full file','Visible region']) {
+        menu(kind).find(x=>x.label==='Download track data').onClick();
+        const button=nodes(dialog[0](dialog[1])).find(n=>n.tag==='button'&&n.children.includes(action));
+        assert.equal(button.props.disabled,false);
+        await button.props.onClick();
+        if (action==='Full file') assert.deepEqual(Buffer.from(await lastBlob.arrayBuffer()),bytes);
+        else if (kind==='sequence') assert.equal(await lastBlob.text(),'>ref:10-19\nACGTACGTAA\n');
+        else assert.equal(await lastBlob.text(),text);
+      }
+    }
+    assert.equal(closed,6,errors.join('; '));
     assert(calls.every(call=>call.init.referrerPolicy==='no-referrer'));
   } finally {
     globalThis.fetch=originalFetch;globalThis.document=originalDocument;globalThis.window=originalWindow;

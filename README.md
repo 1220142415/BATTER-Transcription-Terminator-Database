@@ -17,7 +17,7 @@ BTED lets you compare published bacterial RNA 3′ ends with BATTER predictions 
 | Create an empty local database or update a collection | [Database guide](database/README.md) |
 | Trace scientific inputs and analysis code | [Data inventory](data/README.md) · [Experimental files](docs/experimental-files.md) · [Reproducibility](docs/REPRODUCIBILITY.md) |
 
-A checkout contains source code and fixed scientific inputs. Cloudflare D1 holds live registrations and metadata; [Hugging Face](https://huggingface.co/datasets/liurulong/terminator) hosts versioned data files. GitHub validates changes without deploying them.
+A checkout contains source code and fixed scientific inputs. Cloudflare D1 holds live registrations and metadata; [Hugging Face](https://huggingface.co/datasets/liurulong/BTED) hosts versioned data files. GitHub validates changes without deploying them.
 
 ## Local checks
 

@@ -19,7 +19,7 @@
           "NC_000913.2": 4639675
         },
         "genome_length": 4639675,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_000005845.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_000005845.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -109,7 +109,7 @@
           "NC_002516.2": 6264404
         },
         "genome_length": 6264404,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_000006765.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_000006765.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -148,7 +148,7 @@
           "NC_003028.3": 2160842
         },
         "genome_length": 2160842,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_000006885.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_000006885.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -229,7 +229,7 @@
           "NC_000956.1": 52971
         },
         "genome_length": 1521208,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_000008685.2/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_000008685.2/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -268,7 +268,7 @@
           "NC_000964.3": 4215606
         },
         "genome_length": 4215606,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_000009045.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_000009045.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -307,7 +307,7 @@
           "NC_000911.1": 3573470
         },
         "genome_length": 3573470,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_000009725.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_000009725.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -346,7 +346,7 @@
           "NC_010572.1": 8545929
         },
         "genome_length": 8545929,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_000010605.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_000010605.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -385,7 +385,7 @@
           "CP001340.1": 4042929
         },
         "genome_length": 4042929,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_000022005.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_000022005.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -424,7 +424,7 @@
           "NC_014500.1": 4922802
         },
         "genome_length": 4922802,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_000147055.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_000147055.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -463,7 +463,7 @@
           "NC_000962.3": 4411532
         },
         "genome_length": 4411532,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_000195955.2/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_000195955.2/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -502,7 +502,7 @@
           "NC_003888.3": 8667507
         },
         "genome_length": 8667507,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_000203835.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_000203835.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -541,7 +541,7 @@
           "CP009124.1": 8345283
         },
         "genome_length": 8345283,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_000739105.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_000739105.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -582,7 +582,7 @@
           "CP009978.1": 1927130
         },
         "genome_length": 5175153,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_001456255.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_001456255.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -629,7 +629,7 @@
           "CP023719.1": 39266
         },
         "genome_length": 2200312,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_003054575.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_003054575.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -668,7 +668,7 @@
           "CP020700.1": 7963742
         },
         "genome_length": 7963742,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_003932715.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_003932715.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -709,7 +709,7 @@
           "CP027859.1": 1795495
         },
         "genome_length": 8544086,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_005519465.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_005519465.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -748,7 +748,7 @@
           "CP059991.1": 9054805
         },
         "genome_length": 9054805,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_015710995.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_015710995.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -793,7 +793,7 @@
           "CP054309.1": 1564
         },
         "genome_length": 3832803,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/90651318aedf5a5ca26b8308070927d36fd3d6c9/v0.3.0/assemblies/GCF_018282115.1/reference/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.3.0/assemblies/GCF_018282115.1/reference/reference.fna"
       },
       "files": {
         "prediction.bed": {
@@ -834,7 +834,7 @@
           "NC_007595.1": 46366
         },
         "genome_length": 2742269,
-        "source_url": "https://huggingface.co/datasets/liurulong/terminator/resolve/eea5b7225975b224a1c837f60c4fa10497fef022/v0.4.0/browser/GCF_000012525.1/reference.fna"
+        "source_url": "https://huggingface.co/datasets/liurulong/BTED/resolve/f78f65e861019646d7dc3a29be8f90118eca30bf/v0.4.0/browser/GCF_000012525.1/reference.fna"
       },
       "files": {
         "prediction.bed": {

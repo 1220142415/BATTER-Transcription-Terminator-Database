@@ -18,7 +18,7 @@ from annotation_transfer_budget import Budget
 from prepare_annotation_recovery import annotation_path, MANIFEST_PATH
 from recover_gem_cds import sha, save_json
 
-REPO = 'liurulong/terminator'
+REPO = 'liurulong/BTED'
 PROVENANCE_KEYS = ['source_ffn_sha256', 'source_reference_sha256',
                    'source_reference_url', 'archive_member', 'processed_at',
                    'independent_correspondence']

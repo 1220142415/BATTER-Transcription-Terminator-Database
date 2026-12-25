@@ -82,6 +82,9 @@ test("indexed augmentation uses its own bgzip reference, opens the first window,
     assert.equal(config.assemblies[0].sequence.adapter.type, "BgzipFastaAdapter");
     assert.equal(config.assemblies[0].sequence.metadata.btedAbout.kind, "sequence");
     assert.equal(config.assemblies[0].sequence.metadata.btedAbout.bases, 10000);
+    const seq = config.assemblies[0].sequence;
+    assert.equal(seq.metadata.btedDownloads[0].url, seq.adapter.fastaLocation.uri);
+    assert.deepEqual(config.tracks.map(t => t.metadata.btedDownloads[0].kind), ["reference", "augmentation", "prediction"]);
     assert.ok(config.assemblies[0].sequence.adapter.gziLocation.uri.includes(revision));
     assert.equal(config.defaultSession.views[0].offsetPx, 8119);
     assert.equal(config.defaultSession.views[0].tracks[0].type, "ReferenceSequenceTrack");
@@ -211,7 +214,7 @@ test("published annotation supplement verifies reference identity, preserves pro
     const tracks = config.tracks.filter(track => track.trackId === 'batter_genes');
     assert.equal(tracks.length, 1);
     assert.equal(tracks[0].adapter.type, 'Gff3Adapter');
-    assert.ok(tracks[0].adapter.gffLocation.uri.includes(annotationRevision));
+    assert.equal(tracks[0].adapter.gffLocation.uri, `https://huggingface.co/datasets/liurulong/terminator/resolve/${annotationRevision}/v0.5.0/genomes/batter-000/${id}/annotations/genes.gff3`);
     assert.match(tracks[0].metadata.btedAbout.reference, /1\/1 contigs/);
     assert.equal(env.wrapper.records.batter.annotation.status, 'mismatch');
     const metadata = await (await worker.fetch(request(id), env)).json();
@@ -252,6 +255,24 @@ test("published annotation supplement verifies reference identity, preserves pro
     assert.throws(() => applyRecoveredAnnotation(metadata, invalid), /reference_mismatch/);
     invalid.genomes[id] = { ...entry, file: { ...file, path: '../unregistered.gff3' } };
     assert.throws(() => applyRecoveredAnnotation(metadata, invalid), /reference_mismatch/);
+  } finally { globalThis.fetch = nativeFetch; }
+});
+
+test("GEM indexed annotations and their index use the unified pin, not the reference pin", async () => {
+  const env = environment();
+  const annotationRevision = "c".repeat(40);
+  const recovery = { path_prefix: "v0.5.0/genomes", reference_revision: revision, annotation_revision: annotationRevision, genomes: {} };
+  env.BTED_ANNOTATION_REVISION = annotationRevision;
+  env.ASSETS.fetch = async () => Response.json({ revision, experimental: {}, overlays: {}, annotation_recovery: recovery });
+  try {
+    const meta = await (await worker.fetch(request(id), env)).json();
+    assert.equal(meta.annotation.annotation_revision, annotationRevision);
+    for (const file of ["genes.gff3.gz", "genes.gff3.gz.tbi"]) {
+      assert.equal(meta.browser_files[file].url, `https://huggingface.co/datasets/liurulong/terminator/resolve/${annotationRevision}/v0.5.0/genomes/batter-000/${id}/annotations/${file}`);
+      assert.ok(meta.browser_files[file].fallback_url.endsWith("?revision=" + revision));
+    }
+    assert.ok(meta.browser_files["reference.fa.gz"].url.includes(revision));
+    assert.ok(meta.browser_files["prediction.gff3.gz"].url.includes(revision));
   } finally { globalThis.fetch = nativeFetch; }
 });
 
@@ -330,6 +351,26 @@ test("same-genome tracks merge using verified sequence aliases; mismatched refer
   assert.equal(separated.defaultSession.views[1].tracks[0].configuration, "experimental_endpoints");
   assert.deepEqual(separated.tracks[1].assemblyNames, ["experimental_ref"]);
   assert.deepEqual(separated.tracks[1].metadata.btedContigCounts, { BA000030: 1159 });
+  const pinnedVerified = {
+    ...verified,
+    experimental_reference_url: "https://huggingface.co/datasets/liurulong/BTED/resolve/" + "1".repeat(40) + "/v0.3.0/assemblies/GCF_000009765.2/reference/reference.fna",
+  };
+  const relocatedExp = structuredClone(experimental);
+  relocatedExp.assemblies[0].sequence.adapter.fastaLocation.uri =
+    "https://huggingface.co/datasets/other-org/BTED/resolve/" + "2".repeat(40) + "/v0.3.0/assemblies/GCF_000009765.2/reference/reference.fna";
+  assert.equal(combineGenomeTracks(base(), relocatedExp, pinnedVerified, metadata).metadata.combined_reference_status, "matching_sequences");
+  const movedMain = structuredClone(experimental);
+  movedMain.assemblies[0].sequence.adapter.fastaLocation.uri =
+    "https://huggingface.co/datasets/other-org/BTED/resolve/main/v0.3.0/assemblies/GCF_000009765.2/reference/reference.fna";
+  assert.equal(combineGenomeTracks(base(), movedMain, pinnedVerified, metadata).metadata.combined_reference_status, "separate_views");
+  const legacyV05 = {
+    ...verified,
+    experimental_reference_url: `https://huggingface.co/datasets/liurulong/terminator/resolve/${"1".repeat(40)}/v0.5.0/genomes/experimental-only/${id}/reference/reference.fa.gz`,
+  };
+  const unifiedV05 = structuredClone(experimental);
+  unifiedV05.assemblies[0].sequence.adapter.fastaLocation.uri =
+    `https://huggingface.co/datasets/other-org/BTED/resolve/${"2".repeat(40)}/experimental/${id}/reference/reference.fa.gz`;
+  assert.equal(combineGenomeTracks(base(), unifiedV05, legacyV05, metadata).metadata.combined_reference_status, "matching_sequences");
 });
 
 test("contig status separates cataloged zero, unavailable counts and absent experiments without using viewport features", async () => {

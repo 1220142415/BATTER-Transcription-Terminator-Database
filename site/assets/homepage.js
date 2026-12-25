@@ -26,7 +26,8 @@
     ["var(--chart-fusobacteriota)", ["Fusobacteriota"]],
     ["var(--chart-spirochaetota)", ["Spirochaetota"]],
   ].flatMap(([color, names]) => names.map(name => [name, color])));
-  const phylumColor = name => phylumColors.get(name) || neutralColor;
+  const phylumLabel = name => name || "Unassigned";
+  const phylumColor = name => name ? phylumColors.get(name) || neutralColor : "var(--chart-unassigned)";
   const node = (tag, text, className = "") => {
     const el = document.createElement(tag); el.textContent = text; el.className = className; return el;
   };
@@ -45,8 +46,10 @@
   }
   let collections = [], active = "experimental", phyla = [], expanded = false, otherNames = null;
   let searchAbort, inspectRequest = 0, searchCollections = snapshot.collections;
-  const panel = $("#phylum-panel"), filter = $("#phylum-filter"), sort = $("#phylum-sort");
+  const panel = $("#phylum-panel"), filter = $("#phylum-filter");
   const tabs = [...document.querySelectorAll("[data-phylum-tab]")];
+  const sortButtons = [...panel.querySelectorAll("button[data-sort]")];
+  let sortField = "genomes", descending = true;
   const searchPanel = $("#home-search-results"), input = $("#home-query"), matches = $("[data-home-matches]");
   const dialog = $(".home-inspect");
   const genomeHref = (key, id) => `${key}/${encodeURIComponent(id)}`;
@@ -63,10 +66,6 @@
       const key = row.collection, total = key === "experimental" ? row.feature_totals.endpoints : row.feature_totals.predictions;
       const value = $(`[data-home-total="${key}"]`);
       value.textContent = compact(total); value.title = format(total);
-      if (key === "gem") {
-        const count = $("[data-home-total=augmentation]");
-        count.textContent = compact(row.feature_totals.training); count.title = format(row.feature_totals.training);
-      }
     }
     const example = $("[data-home-phylum-example]");
     const name = Object.entries(collections.find(row => row.collection === "gtdb")?.phylum_counts || {}).sort((a, b) => b[1] - a[1])[0]?.[0];
@@ -78,7 +77,8 @@
     panel.dataset.state = state; panel.setAttribute("aria-busy", String(state === "loading"));
     $("[data-phylum-status]").textContent = message;
     $("[data-phylum-retry]").hidden = state !== "error";
-    filter.disabled = sort.disabled = state !== "ready";
+    filter.disabled = state !== "ready";
+    sortButtons.forEach(control => { control.disabled = filter.disabled; });
   }
   const countLabel = () => active === "experimental" ? "Genomes" : "Assemblies";
   function loadPhyla() {
@@ -86,19 +86,17 @@
     if (!current) return;
     $("[data-phylum-link]").href = active;
     $("[data-phylum-unit]").textContent = countLabel();
-    sort.querySelector('option[value="genomes"]').textContent = countLabel();
     const metricHeading = $("[data-phylum-metric]");
-    if (active === "experimental") metricHeading.textContent = "transcript 3′-end records";
+    if (active === "experimental") metricHeading.textContent = "Transcript 3′-end records";
     else metricHeading.replaceChildren(node("span", "Predicted terminator density"), node("small", "Median · per Mb"));
-    sort.querySelector('[value="annotations"]').textContent = active === "experimental" ? "transcript 3′-end records" : "Median terminator density";
     setPhylumState("loading");
     $("[data-phylum-rows]").replaceChildren(); $("[data-composition-bar]").replaceChildren();
     $("[data-composition-legend]").replaceChildren(); $("[data-phylum-more]").hidden = true;
     $("[data-phylum-count]").textContent = "";
     try {
       const data = snapshot.phyla[active];
-      phyla = data.rows.map(row => ({...row, length: row.assembly_length.median_bp,
-        annotations: active === "experimental" ? row.endpoints : row.density?.median ?? null}));
+      phyla = [...data.rows];
+      sortPhyla("genomes", true);
       const recorded = data.rows.filter(row => row.phylum).length;
       const metrics = [[format(current.browse_total ?? current.total), countLabel()], [format(recorded), "Phyla"]];
       if (active === "experimental") metrics.push([format(current.coverage?.publication_count), "Publications"], [format(current.coverage?.species_count), "Species"],
@@ -116,6 +114,7 @@
   }
   function selectCollection(key) {
     active = key; expanded = false; otherNames = null; filter.value = "";
+    $(".home-phylum-scroll").scrollLeft = 0;
     tabs.forEach(tab => {
       const selected = tab.dataset.phylumTab === key;
       tab.setAttribute("aria-selected", String(selected)); tab.tabIndex = selected ? 0 : -1;
@@ -132,12 +131,10 @@
     });
   });
   function renderComposition() {
-    const metric = "genomes";
-    const rows = [...phyla].sort((a, b) => b[metric] - a[metric] || (a.phylum || "").localeCompare(b.phylum || ""));
-    const total = rows.reduce((sum, row) => sum + row[metric], 0);
-    const segments = rows.slice(0, 6).map(row => ({names: [row.phylum], name: row.phylum || "Phylum not recorded", value: row[metric]}));
-    const rest = rows.slice(6);
-    if (rest.length) segments.push({names: rest.map(row => row.phylum), name: "Other phyla", value: rest.reduce((sum, row) => sum + row[metric], 0)});
+    const total = phyla.reduce((sum, row) => sum + row.genomes, 0);
+    const segments = phyla.slice(0, 6).map(row => ({names: [row.phylum], name: phylumLabel(row.phylum), value: row.genomes}));
+    const rest = phyla.slice(6);
+    if (rest.length) segments.push({names: rest.map(row => row.phylum), name: "Other phyla", value: rest.reduce((sum, row) => sum + row.genomes, 0)});
     const bar = $("[data-composition-bar]"), legend = $("[data-composition-legend]"), readout = $("[data-composition-readout]");
     bar.replaceChildren(); legend.replaceChildren(); readout.textContent = "";
     $("[data-composition-label]").textContent = countLabel() + " by phylum (%)";
@@ -172,7 +169,7 @@
       return el;
     };
     const chart = svgNode("svg", {viewBox:"0 0 270 164", role:"img", class:"home-distribution-chart",
-      "aria-label":`${row.phylum || "Phylum not recorded"}: ${label} distribution for ${format(d.n)} ${countLabel().toLowerCase()}`});
+      "aria-label":`${phylumLabel(row.phylum)}: ${label} distribution for ${format(d.n)} ${countLabel().toLowerCase()}`});
     const padding = d.min === d.max ? Math.max(1, d.min * .08) : 0;
     const low = Math.max(0, d.min - padding), high = d.max + padding;
     const x = value => 40 + (value - low) / (high - low) * 216;
@@ -195,40 +192,65 @@
     chart.append(svgNode("text", {x:148,y:155,"text-anchor":"middle"}, label));
     return chart;
   }
+  function sortPhyla(field, desc) {
+    sortField = field;
+    descending = desc;
+    const value = row => {
+      if (field === "length") return row.assembly_length.median_bp;
+      if (field === "metric") return active === "experimental" ? row.endpoints : row.density?.median;
+      return row.genomes;
+    };
+    phyla.sort((a, b) => {
+      const byName = phylumLabel(a.phylum).localeCompare(phylumLabel(b.phylum));
+      if (field === "phylum") return desc ? -byName : byName;
+      const x = value(a), y = value(b);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return Number.isFinite(y) - Number.isFinite(x) || byName;
+      return (desc ? y - x : x - y) || byName;
+    });
+    for (const control of sortButtons) {
+      const header = control.closest("th");
+      if (control.dataset.sort === field) header.setAttribute("aria-sort", desc ? "descending" : "ascending");
+      else header.removeAttribute("aria-sort");
+    }
+  }
+  sortButtons.forEach(control => control.addEventListener("click", () => {
+    const field = control.dataset.sort;
+    sortPhyla(field, field === sortField ? !descending : field !== "phylum");
+    renderTable();
+  }));
   function renderTable() {
     const query = filter.value.trim().toLowerCase();
-    const rows = phyla.filter(row => otherNames ? otherNames.includes(row.phylum) : (row.phylum || "Phylum not recorded").toLowerCase().includes(query))
-      .sort((a, b) => (sort.value === "name" ? 0 : (b[sort.value] ?? -Infinity) - (a[sort.value] ?? -Infinity)) || (a.phylum || "").localeCompare(b.phylum || ""));
+    const rows = phyla.filter(row => otherNames ? otherNames.includes(row.phylum) : phylumLabel(row.phylum).toLowerCase().includes(query));
     const shown = expanded || query ? rows : rows.slice(0, 8), body = $("[data-phylum-rows]");
     body.replaceChildren();
     for (const row of shown) {
       const tr = node("tr", ""), name = node("td", ""), action = node("td", "");
-      const href = `${active}?phylum=${encodeURIComponent(row.phylum)}`;
+      const targetPhylum = row.phylum || "Unassigned";
+      const href = `${active}?phylum=${encodeURIComponent(targetPhylum)}`;
       const dot = node("i", "", "home-phylum-dot"); dot.style.background = phylumColor(row.phylum); dot.setAttribute("aria-hidden", "true");
       const toggle = () => { const details = tr.querySelector('.home-density-details'); details.open = !details.open; };
-      if (row.phylum) {
-        const label = active === "experimental" ? link(row.phylum, href) : button(row.phylum, toggle, "home-phylum-toggle");
-        globalThis.BTEDTaxonText?.set(label, row.phylum, "phylum"); name.append(dot, label);
-        action.append(link("Browse →", href));
-      } else { name.textContent = "Phylum not recorded"; action.textContent = "—"; }
-      const length = node("td", "", "data-number");
-      if (active === "experimental") length.textContent = megabases(row.length);
+      const label = active === "experimental" ? link(targetPhylum, href) : button(targetPhylum, toggle, "home-phylum-toggle");
+      if (row.phylum) globalThis.BTEDTaxonText?.set(label, row.phylum, "phylum");
+      name.append(dot, label);
+      action.append(link("Browse →", href));
+      const length = node("td", "", "data-number"), medianLength = megabases(row.assembly_length.median_bp);
+      if (active === "experimental") length.textContent = medianLength;
       else {
-        const lengthDetails = node("details", "", "home-distribution-details home-length-details"), lengthSummary = node("summary", megabases(row.length));
-        lengthSummary.setAttribute("aria-label", `${row.phylum || "Phylum not recorded"}: median assembly length ${megabases(row.length)} Mb; show distribution`);
+        const lengthDetails = node("details", "", "home-distribution-details home-length-details"), lengthSummary = node("summary", medianLength);
+        lengthSummary.setAttribute("aria-label", `${phylumLabel(row.phylum)}: median assembly length ${medianLength} Mb; show distribution`);
         lengthDetails.append(lengthSummary, distributionChart(row, row.assembly_length.distribution, "Assembly length (Mb)", megabases)); length.append(lengthDetails);
       }
       if (row.assembly_length.n < row.genomes) length.title = `Length available for ${format(row.assembly_length.n)} of ${format(row.genomes)} ${countLabel().toLowerCase()}.`;
       const metric = node("td", "", "data-number");
-      if (active === "experimental") metric.textContent = format(row.annotations);
+      if (active === "experimental") metric.textContent = format(row.endpoints);
       else {
         const density = row.density, details = node("details", "", "home-distribution-details home-density-details"), summary = node("summary", decimal(density?.median));
-        summary.setAttribute("aria-label", `${row.phylum || "Phylum not recorded"}: median predicted terminator density ${decimal(density?.median)} per Mb; show distribution`);
+        summary.setAttribute("aria-label", `${phylumLabel(row.phylum)}: median predicted terminator density ${decimal(density?.median)} per Mb; show distribution`);
         details.append(summary, distributionChart(row, density, "Predicted terminators per Mb", decimal)); metric.append(details);
       }
       tr.append(name, node("td", format(row.genomes), "data-number"), metric, length, action);
       // Keep native links for keyboard users and modified clicks.
-      tr.addEventListener("click", event => { if (row.phylum && !event.target.closest("a, button, details") && !event.ctrlKey && !event.metaKey && !window.getSelection().toString()) {
+      tr.addEventListener("click", event => { if (!event.target.closest("a, button, details") && !event.ctrlKey && !event.metaKey && !window.getSelection().toString()) {
         if (active === "experimental") location.href = href; else toggle();
       } });
       body.append(tr);
@@ -241,7 +263,6 @@
   }
   filter.addEventListener("input", () => { otherNames = null; renderTable(); });
   $("[data-phylum-clear]").addEventListener("click", () => { filter.value = ""; otherNames = null; expanded = false; renderTable(); filter.focus(); });
-  sort.addEventListener("change", renderTable);
   $("[data-phylum-more]").addEventListener("click", () => { expanded = !expanded; renderTable(); });
   $("[data-phylum-retry]").addEventListener("click", loadPhyla);
 
@@ -268,7 +289,11 @@
     const results = await Promise.allSettled(["experimental", "gtdb", "gem"].map(async key => {
       const load = async () => {
         const row = searchCollections.find(item => item.collection === key);
-        const phylum = Object.keys(row.phylum_counts || {}).find(name => name.toLowerCase() === query.toLowerCase());
+        let phylum = Object.keys(row.phylum_counts || {}).find(name => name.toLowerCase() === query.toLowerCase());
+        if (!phylum && query.toLowerCase() === "unassigned" && Number.isInteger(row.total)
+            && row.total > Object.values(row.phylum_counts || {}).reduce((sum, count) => sum + Number(count || 0), 0)) {
+          phylum = "Unassigned";
+        }
         const filter = {[phylum ? "phylum" : "q"]: phylum || query};
         const params = new URLSearchParams({v: row.version, page_size: "3", facets: "0", ...filter});
         if (key === "experimental") params.set("reference_status", "unified");
@@ -300,7 +325,7 @@
         const item = node("div", "", "home-search-result"), info = node("div", "");
         info.append(link(targetId, genomeHref(key, targetId), "home-result-id"), node("span", row.batter[3] || "", "home-result-organism"));
         globalThis.BTEDTaxonText?.set(info.querySelector('.home-result-organism'), row.batter[3] || "");
-        info.append(node("small", `${row.dataset.taxonomyPhylum || "Phylum not recorded"} · ${format(Number(key === "experimental" ? row.dataset.sortEndpoints : row.dataset.sortPredictions))} ${key === "experimental" ? "transcript 3′-end records" : "predicted terminators"}`));
+        info.append(node("small", `${row.dataset.taxonomyPhylum || "Not assigned"} · ${format(Number(key === "experimental" ? row.dataset.sortEndpoints : row.dataset.sortPredictions))} ${key === "experimental" ? "transcript 3′-end records" : "predicted terminators"}`));
         item.append(info, button("Preview genome →", () => inspect(key, row), "button home-inspect-button")); group.append(item);
       });
       matches.append(group);
@@ -355,7 +380,6 @@
     }
     if (Number(row.dataset.signalTracks) > 0) add("Signal tracks", format(Number(row.dataset.signalTracks)));
     if (Number(row.dataset.sortPredictions) > 0) add("Predicted terminators", "", /prediction.*\.gff3?(?:\.gz)?$/i);
-    if (key === "gem" && Number(row.dataset.sortTraining) > 0) add("Putative terminators", "", /augmentation.*\.gff3?(?:\.gz)?$/i);
   }
   function inspect(key, row) {
     inspected = {key, row};
@@ -365,10 +389,13 @@
     $("[data-inspect-organism]").textContent = row.batter[3] || "";
     globalThis.BTEDTaxonText?.set($("[data-inspect-organism]"), row.batter[3] || "");
     $("[data-inspect-open]").href = `${href}#genome-browser`;
-    $("[data-inspect-all]").href = `${href}#${key === "experimental" ? "genome-studies" : "genome-downloads"}`;
+    $("[data-inspect-download-heading]").hidden = key !== "experimental";
+    $("[data-inspect-downloads]").hidden = key !== "experimental";
+    $("[data-inspect-all]").textContent = key === "experimental" ? "All downloads" : "Genome downloads";
+    $("[data-inspect-all]").href = `${href}#genome-downloads`;
     const metrics = key === "experimental" ? [[Number(row.dataset.sortEndpoints), "transcript 3′-end records"], [Number(row.dataset.sortPredictions), "Predicted terminators"]]
-      : [[Number(row.dataset.sortPredictions), "Predicted terminators"], [Number(row.dataset.sortTraining), "Putative terminators"]];
-    $("[data-inspect-metrics]").replaceChildren(...metrics.filter(([, label]) => key !== "gtdb" || label !== "Putative terminators").map(([value, label]) => {
+      : [[Number(row.dataset.sortPredictions), "Predicted terminators"]];
+    $("[data-inspect-metrics]").replaceChildren(...metrics.map(([value, label]) => {
       const metric = node("div", ""); metric.append(node("strong", format(value), "data-number"), node("span", label)); return metric;
     }));
     renderInspectTracks();
@@ -382,28 +409,18 @@
     try {
       const data = await readJson(key === "experimental" ? `api/assemblies/${encodeURIComponent(targetId)}/page-metadata` : `api/collections/${key}/${encodeURIComponent(targetId)}`);
       if (request !== inspectRequest) return;
-      const files = key === "experimental" ? [...data.downloads, ...(data.predictions?.downloads || [])]
+      const files = key === "experimental" ? data.downloads
         : Object.entries(data.browser_files).map(([path, file]) => ({...file, path}));
       renderInspectTracks(data, files);
-      const selected = new Map();
-      for (const file of files) {
-        const path = file.path || file.file || file.label || "";
-        if (key === "experimental" && file.path && !/\.(?:bed|gff3)(?:\.gz)?$/.test(path) && !/^[^/]+\/metadata\.tsv$/.test(path)) continue;
-        if (!/\.(fa|fasta|gff3?|bed|tsv)(\.gz)?$/i.test(path) && !/\b(FASTA|GFF3|BED|TSV)\b/i.test(file.label || "")) continue;
-        const uncompressed = path.replace(/\.gz$/, "");
-        if (!selected.has(uncompressed) || path.endsWith(".gz")) selected.set(uncompressed, file);
-      }
-      const seen = new Set();
-      for (const file of selected.values()) {
-        const url = new URL(file.url, location.href);
-        if (!['http:', 'https:'].includes(url.protocol) || seen.has(url.href)) continue;
-        seen.add(url.href);
-        if (seen.size > 6) continue;
-        const name = file.path?.split("/").at(-1) || file.label || file.file;
-        const el = link(`${file.pmid ? `PMID ${file.pmid} · ` : ""}${name} ↓`, url.href, "button home-file");
+      if (key !== "experimental") return;
+      const metadata = files.find(file => /^[^/]+\/metadata\.tsv$/.test(file.path));
+      if (metadata) {
+        const url = new URL(metadata.url, location.href);
+        if (!["http:", "https:"].includes(url.protocol)) return;
+        const el = link("metadata.tsv ↓", url.href, "button home-file");
+        el.download = `BTED-Experimental-${targetId}-metadata.tsv`;
         el.referrerPolicy = "no-referrer"; el.rel = "noreferrer"; downloads.append(el);
-      }
-      status.textContent = seen.size > 6 ? `${seen.size} files available. Open All downloads for the complete list.` : !seen.size ? "Open All downloads for the available source files." : "";
+      } else status.textContent = "Open All downloads for the available source files.";
     } catch (error) { if (request === inspectRequest) { status.textContent = error.message; $("[data-inspect-retry]").hidden = error.code === "local_preview_not_cached"; } }
     finally { if (request === inspectRequest) { downloads.dataset.state = "ready"; downloads.setAttribute("aria-busy", "false"); } }
   }

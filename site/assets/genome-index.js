@@ -131,7 +131,7 @@
       const matches = (row, omitted = []) => {
         const r = row.filterData;
         if (!tokens.every(t => r.search_text.includes(t))) return false;
-        return fields.every(k => omitted.includes(k) || !selected[k] || (k === "dataset" ? r[datasets[selected[k]]] > 0 : k === "assay" ? r.assay.includes(selected[k]) : r[k] === selected[k]));
+        return fields.every(k => omitted.includes(k) || !selected[k] || (k === "dataset" ? r[datasets[selected[k]]] > 0 : k === "assay" ? r.assay.includes(selected[k]) : k === "phylum" && selected[k] === "Unassigned" ? !r.phylum : r[k] === selected[k]));
       };
       const facets = {};
       for (const field of fields) {
@@ -563,7 +563,7 @@
         globalThis.BTEDTaxonText?.set(name, name.textContent);
       } else if (label === "Taxonomy") {
         const phylum = document.createElement("span"), genus = document.createElement("small");
-        phylum.textContent = row.dataset.taxonomyPhylum || (row.dataset.taxonomyStatus === "pending" ? "Taxonomy pending" : "Not recorded"); genus.textContent = row.dataset.taxonomyGenus || (row.dataset.taxonomyStatus === "pending" ? "Pending in BTED" : "Genus not recorded");
+        phylum.textContent = row.dataset.taxonomyPhylum || (row.dataset.taxonomyStatus === "pending" ? "Taxonomy pending" : "Not assigned"); genus.textContent = row.dataset.taxonomyGenus || (row.dataset.taxonomyStatus === "pending" ? "Pending in BTED" : "Genus not assigned");
         globalThis.BTEDTaxonText?.set(phylum, phylum.textContent, "phylum");
         globalThis.BTEDTaxonText?.set(genus, genus.textContent, "genus");
         if (panel) {

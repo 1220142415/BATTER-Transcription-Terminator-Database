@@ -6,28 +6,35 @@ import test from 'node:test';
 const source=readFileSync(new URL('../site/assets/study-metadata.js',import.meta.url),'utf8');
 const element={dataset:{assembly:'GCF_123.1'},querySelector:selector=>selector==='[data-browser-frame]'?null:({addEventListener(){},setAttribute(){}})};
 const sandbox={document:{baseURI:'https://bted.test/experimental/GCF_123.1',querySelector:()=>element},fetch:()=>new Promise(()=>{}),URL};
-runInNewContext(source.replace('  function sourceFacts(source)', '  Object.assign(globalThis, {taxonomyMarkup, sourceFacts, studyMarkup, signalMarkup, studyDownloadsMarkup, formatBytes, essentialStudyFiles});\n  function sourceFacts(source)'),sandbox);
+runInNewContext(source.replace('  function sourceFacts(source)', '  Object.assign(globalThis, {taxonomyMarkup, sourceFacts, studyMarkup, signalMarkup, essentialStudyFiles});\n  function sourceFacts(source)'),sandbox);
 const row=(system,version,status,phylum)=>({system,taxonomy_version:version,status,phylum,label:system==='ncbi'?'NCBI Taxonomy':'GTDB R207.0',source_url:'https://official.test',retrieved_at:'2026-10-22',evidence:{},species:''});
 
-test('display names NCBI without a default badge and keeps supplementary lineages distinct and escaped',()=>{
- const html=sandbox.taxonomyMarkup({default_system:'ncbi',default_version:'',records:[row('gtdb','R207.0','verified','GTDB phylum'),row('ncbi','','verified','NCBI <phylum>')]});
+test('experimental display shows only NCBI, escapes ranks and links the TaxID',()=>{
+ const html=sandbox.taxonomyMarkup({default_system:'ncbi',default_version:'',records:[row('gtdb','R207.0','verified','GTDB phylum'),{...row('ncbi','','verified','NCBI <phylum>'),tax_id:511145}]});
  assert.match(html,/<h3>NCBI Taxonomy<\/h3>/); assert.doesNotMatch(html,/Default taxonomy|taxonomy-default/);
  assert.match(html,/NCBI &lt;phylum&gt;/);
- assert.match(html,/<details[^>]*><summary>GTDB · supplementary taxonomy/);
- assert.doesNotMatch(html,/R207/);
- assert(html.indexOf('data-taxonomy-system="ncbi"')<html.indexOf('data-taxonomy-system="gtdb"'));
- assert.match(html,/<dd>Not recorded<\/dd>/);
+ assert.match(html,/TaxID 511145 ↗/);
+ assert.doesNotMatch(html,/GTDB|gtdb|R207|supplementary taxonomy/);
+ assert.match(html,/<dd>Not assigned<\/dd>/);
  assert.doesNotMatch(html,/Retrieved|2026-10-22/);
  assert.match(html,/href="https:\/\/official.test"/);
 });
 
-test('unresolved assemblies and absent exact GTDB matches remain explicit rather than falling back',()=>{
+test('missing NCBI ranks have a display label without replacing a known rank',()=>{
+ const record={...row('ncbi','','verified',''),family:'F'};
+ const html=sandbox.taxonomyMarkup({default_system:'ncbi',default_version:'',records:[record]});
+ assert.ok(html.includes('<dt>Phylum</dt><dd>Not assigned</dd>'));
+ assert.ok(html.includes('<dt>Family</dt><dd>F</dd>'));
+ assert.equal(record.phylum,'');
+});
+
+test('unresolved NCBI taxonomy never falls back to GTDB',()=>{
  const html=sandbox.taxonomyMarkup({default_system:'ncbi',default_version:'',records:[row('ncbi','','pending',''),row('gtdb','R207.0','unmatched','')]});
  assert.match(html,/Taxonomy pending in BTED/);
- assert.match(html,/No exact match for this assembly in GTDB\./);
+ assert.doesNotMatch(html,/GTDB/);
  assert.doesNotMatch(html,/<dl class="taxonomy-lineage">/);
- assert.match(sandbox.taxonomyMarkup({default_system:'ncbi',default_version:'',records:[row('gtdb','R207.0','verified','P')]}),/No default taxonomy recorded in BTED/);
- assert.match(sandbox.taxonomyMarkup(null),/No default taxonomy recorded in BTED/);
+ assert.match(sandbox.taxonomyMarkup({default_system:'ncbi',default_version:'',records:[row('gtdb','R207.0','verified','P')]}),/No NCBI taxonomy recorded in BTED/);
+ assert.match(sandbox.taxonomyMarkup(null),/No NCBI taxonomy recorded in BTED/);
 });
 
 test('study cards omit the internal evidence class and retain methods, conditions and source links',()=>{
@@ -36,8 +43,8 @@ test('study cards omit the internal evidence class and retain methods, condition
   metadata:{sample_strain:'K-12 MG1655',conditions:'37°C',replicate_label:'Three replicates',replicate_type:'biological',raw_data_accessions:'GSE95211'}};
  const html=sandbox.studyMarkup('123',[study],[study]);
  assert.doesNotMatch(html,/<dt>Evidence<\/dt>|curated_record|Curated 3′-end record/);
- for(const value of ['Rend-seq','K-12 MG1655','37°C','Three replicates (biological)','607','PMID 123'])assert(html.includes(value));
- assert.doesNotMatch(html,/Data accessions|GSE95211/);
+ for(const value of ['Rend-seq','37°C','Three replicates (biological)','607','PMID 123'])assert(html.includes(value));
+ assert.doesNotMatch(html,/Sample strain|K-12 MG1655|Data accessions|GSE95211/);
 });
 
 test('study cards remain concise and omit internal evidence and curation notes',()=>{
@@ -99,38 +106,34 @@ test('publication detail uses the standard Term-seq label',()=>{
  const html=sandbox.studyMarkup('37402717',[study],[study]);
  assert.match(html, /<dd>Term-seq<\/dd>/);
  assert(!html.includes('modified from'));
- for(const useful of ['B31 A3','PMID 37402717']) assert(html.includes(useful),useful);
+ assert.match(html, /PMID 37402717/);
+ assert.doesNotMatch(html, /Sample strain|B31 A3/);
  assert(!html.includes('Evidence scope'));
-});
-test('download groups expose essential formats, recorded sizes without projection labels',()=>{
- const html=sandbox.studyDownloadsMarkup([
-  {path:'GCF_123.1/metadata.tsv',url:'/metadata.tsv',bytes:0},
-  {path:'GCF_123.1/sources/S1/endpoints.gff3.gz',url:'/gff',bytes:12500,source_id:'S1',pmid:'123'},
-  {path:'GCF_123.1/projections/GCF_111.1/PMID_123/endpoints.bed.gz',url:'/bed',bytes:1000,original_reference:'GCF_111.1',pmid:'123'},
-  {path:'GCF_123.1/sources/S2/data<.gff3',url:'/unknown',pmid:'456'}]);
- assert.equal((html.match(/class="study-download-group"/g)||[]).length,2);
- assert.equal((html.match(/referrerpolicy="no-referrer"/g)||[]).length,4);
- assert.doesNotMatch(html,/Converted from|GCF_111\.1/);
- for(const expected of ['PMID 123','12.5 KB','13.5 KB','0 B','data&lt;.gff3','Size unavailable','3′ ends (GFF3.gz)']) assert(html.includes(expected));
- assert.equal(sandbox.formatBytes(null),'Size unavailable');
- assert.equal(sandbox.formatBytes(-1),'Size unavailable');
- assert.equal(sandbox.formatBytes(1500000),'1.5 MB');
 });
 test('study downloads omit supporting files and prefer one compressed copy per format',()=>{
  const paths=['GCF_123.1/metadata.tsv','GCF_123.1/sources/S1/endpoints.bed','GCF_123.1/sources/S1/endpoints.bed.gz',
   'GCF_123.1/sources/S1/endpoints.gff3.gz','GCF_123.1/sources/S1/endpoints.gff3.gz.tbi',
   'GCF_123.1/sources/S1/metadata.json','GCF_123.1/sources/S1/samples.tsv',
   'GCF_123.1/projections/GCF_111.1/PMID_123/source-records.jsonl.gz','GCF_123.1/sources/S2/endpoints.gff3'];
- const actual=sandbox.essentialStudyFiles(paths.map(path=>({path})));
- assert.deepEqual(Array.from(actual,f=>f.path),[paths[0],paths[2],paths[3],paths[8]]);
- const reversed=sandbox.essentialStudyFiles(paths.toReversed().map(path=>({path})));
- assert.equal(reversed.find(f=>f.path.includes('endpoints.bed')).path,paths[2]);
+ const files=paths.map(path=>({path,pmid:path.includes('/S2/')?'456':'123',url:path}));
+ const actual=sandbox.essentialStudyFiles(files);
+ assert.deepEqual(Array.from(actual,f=>f.path),[paths[0],'GCF_123.1/studies/PMID_123/endpoints.bed.gz',
+  'GCF_123.1/studies/PMID_123/endpoints.gff3.gz','GCF_123.1/studies/PMID_456/endpoints.gff3']);
+ assert.deepEqual(Array.from(actual,f=>f.url),[paths[0],paths[2],paths[3],paths[8]]);
+ const reversed=sandbox.essentialStudyFiles(files.toReversed());
+ assert.equal(reversed.find(f=>f.path.includes('endpoints.bed')).url,paths[2]);
 });
-test('experimental taxonomy omits GEM and retains GTDB as its supplement',()=>{
+test('study ZIP preserves mapped references and distinct inputs for one PMID',()=>{
+ const files=['S1','S2'].map(id=>({path:`GCF_123.1/sources/${id}/endpoints.gff3.gz`,pmid:123}));
+ files.push({path:'GCF_123.1/projections/GCF_111.1/PMID_123/endpoints.bed.gz',original_reference:'GCF_111.1'});
+ const root='GCF_123.1/studies/PMID_123/';
+ assert.deepEqual(Array.from(sandbox.essentialStudyFiles(files),f=>f.path),
+  [root+'endpoints.gff3.gz',root+'endpoints_2.gff3.gz',root+'mapped-from-GCF_111.1/endpoints.bed.gz']);
+});
+test('experimental taxonomy omits GEM and GTDB',()=>{
  const gem={...row('gem_original','','retained','P'),label:'GTDB R89 (GEM)'};
  const html=sandbox.taxonomyMarkup({default_system:'ncbi',default_version:'',records:[row('ncbi','','verified','P'),gem,row('gtdb','R207.0','verified','P')]});
- assert(html.includes('<summary>GTDB · supplementary taxonomy'));
- assert.doesNotMatch(html,/GEM|gem_original|R89|R207/);
+ assert.doesNotMatch(html,/GEM|gem_original|GTDB|R89|R207/);
 });
 
 test('study cards and signal summaries omit archive groups and identifiers',()=>{

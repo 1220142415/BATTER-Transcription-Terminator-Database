@@ -389,9 +389,15 @@ const backupAssets = new Set();
 let releaseManifest;
 const batterManifests = new Map();
 const conditionManifests = new Map();
+const publicGemFile = /^https:\/\/huggingface\.co\/datasets\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/resolve\/([a-f0-9]{40})\/gem\/\d{5}-\d{5}\/(OTU-\d+)\/(?:reference|annotations|predictions|putative-terminators)\/([A-Za-z0-9.-]+)$/;
+const publicExperimentFile = /^https:\/\/huggingface\.co\/datasets\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/resolve\/[a-f0-9]{40}\/experimental\/(?:original-assemblies\/)?GC[AF]_\d+\.\d+\/(?:reference|annotations|predictions|studies)\/[A-Za-z0-9_./-]+$/;
+const publicGtdbFile = /^https:\/\/huggingface\.co\/datasets\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/resolve\/[a-f0-9]{40}\/gtdb\/GC[AF]_\d{4}\/GC[AF]_\d+\.\d+\/(?:reference|annotations|predictions)\/[A-Za-z0-9_.-]+$/;
+
 async function fetchRegisteredBtedAsset(input, init = {}) {
   const url = input instanceof Request ? input.url : String(input);
   const method = init.method || (input instanceof Request ? input.method : 'GET');
+  const gem = publicGemFile.exec(url);
+  const experiment = publicExperimentFile.test(url);
   const condition = /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/[0-9a-f]{40}\/v0\.5\.0\/(genomes\/experimental-only\/(GCF_\d+\.\d+)\/studies\/PMID_\d+\/sources\/(BATTER_[A-Za-z0-9_]+)\/conditions\/[A-Za-z0-9_-]+\/mean3\/signal\.(?:plus|minus)\.bw)$/.exec(url);
   const match = condition || /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/[0-9a-f]{40}\/v0\.[34]\.0\/(.+)$/.exec(url)
     || /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/[0-9a-f]{40}\/v0\.5\.0\/(genomes\/experimental-only\/[A-Za-z0-9_.-]+\/studies\/PMID_\d+\/sources\/BATTER_[A-Za-z0-9_]+\/samples\/GSM\d+\/signal\.(?:plus|minus)\.bw)$/.exec(url)
@@ -400,12 +406,12 @@ async function fetchRegisteredBtedAsset(input, init = {}) {
   const batter = /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/([0-9a-f]{40})\/v0\.5\.0\/genomes\/batter-(\d{3})\/([A-Za-z0-9_.-]+)\/(?:reference|training|predictions|annotations\/batter)\/([^/]+)$/.exec(url)
     || /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/([0-9a-f]{40})\/v0\.5\.0\/batter\/batches\/(\d{3})\/genomes\/([A-Za-z0-9_.-]+)\/([^/]+)$/.exec(url);
   const recovered = /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/([0-9a-f]{40})\/v0\.5\.1\/annotation-recovery\/2026-10-14\/genomes\/([A-Za-z0-9_.-]+)\/(genes\.gff3)$/.exec(url)
-    || /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/([0-9a-f]{40})\/v0\.5\.0\/genomes\/batter-\d{3}\/([A-Za-z0-9_.-]+)\/annotations\/recovered\/(genes\.gff3)$/.exec(url);
+    || /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/([0-9a-f]{40})\/v0\.5\.0\/genomes\/batter-\d{3}\/([A-Za-z0-9_.-]+)\/annotations\/(?:recovered\/genes\.gff3|genes\.gff3(?:\.gz(?:\.tbi)?)?)$/.exec(url);
   if (!['GET', 'HEAD'].includes(method)) return nativeFetch(input, init);
   // New DOI/source layouts need the same HF request policy without claiming a
   // legacy fallback registration. Range, abort and caller cache options survive.
-  if (!match && !batter && !recovered) return nativeFetch(input,
-    /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/[0-9a-f]{40}\/v0\.[345]\.0\//.test(url)
+  if (!match && !batter && !recovered && !gem && !experiment) return nativeFetch(input,
+    publicGtdbFile.test(url) || /^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/[0-9a-f]{40}\/v0\.[345]\.0\//.test(url)
       ? { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' } : init);
   const signal = init.signal || (input instanceof Request ? input.signal : undefined);
   let originalError;
@@ -420,12 +426,13 @@ async function fetchRegisteredBtedAsset(input, init = {}) {
     }
   }
   try {
-    if (batter || recovered) {
-      const genome = batter ? batter[3] : recovered[2];
-      const key = batter ? `${batter[1]}/${genome}` : `annotation/${recovered[1]}/${genome}`;
+    if (batter || recovered || gem) {
+      const genome = gem ? gem[2] : batter ? batter[3] : recovered[2];
+      const key = gem ? `gem/${gem[1]}/${genome}` : batter ? `${batter[1]}/${genome}` : `annotation/${recovered[1]}/${genome}`;
       if (!batterManifests.has(key)) {
         const query = batter ? `?revision=${batter[1]}` : '';
-        const promise = nativeFetch(`${globalThis.location.origin}/api/batter/${encodeURIComponent(genome)}${query}`, { signal, cache: 'no-cache' }).then(response => {
+        const path = gem ? `/api/collections/gem/${genome}` : `/api/batter/${encodeURIComponent(genome)}${query}`;
+        const promise = nativeFetch(globalThis.location.origin + path, { signal, cache: 'no-cache' }).then(response => {
           if (!response.ok) throw new Error('Putative terminator metadata unavailable.');
           return response.json();
         });
@@ -433,11 +440,15 @@ async function fetchRegisteredBtedAsset(input, init = {}) {
         promise.catch(() => batterManifests.delete(key));
       }
       const metadata = await batterManifests.get(key);
-      const asset = metadata.browser_files?.[batter ? batter[4] : recovered[3]];
-      const versionMatched = batter ? metadata.revision === batter[1] && metadata.batch === batter[2]
+      const file = gem ? gem[3].replace(/^putative\./, 'augmentation.') : batter ? batter[4] : url.slice(url.lastIndexOf('/') + 1);
+      const asset = metadata.browser_files?.[file];
+      const versionMatched = gem ? metadata.otu_id === genome && /^[0-9a-f]{40}$/.test(metadata.revision)
+        && /^[0-9a-f]{64}$/.test(asset?.sha256 || '') && /^[A-Za-z0-9_.-]+$/.test(metadata.genome_id)
+        && asset.fallback_url === `/api/batter/${encodeURIComponent(metadata.genome_id)}/files/${file}?revision=${metadata.revision}`
+        : batter ? metadata.revision === batter[1] && metadata.batch === batter[2]
         : metadata.annotation?.annotation_revision === recovered[1];
       if (!versionMatched || asset?.url !== url ||
-          !asset.fallback_url?.startsWith(`/api/batter/${encodeURIComponent(genome)}/files/`)) throw new Error('No matching augmentation backup.');
+          !asset.fallback_url?.startsWith(`/api/batter/${encodeURIComponent(gem ? metadata.genome_id : genome)}/files/`)) throw new Error('No matching augmentation backup.');
       const backupRequest = new Request(new URL(asset.fallback_url, `${globalThis.location.origin}/`), input instanceof Request ? input : init);
       const response = await nativeFetch(backupRequest, init);
       if (!response.ok || response.headers.get('x-bted-sha256') !== asset.sha256 || response.headers.get('x-bted-revision') !== metadata.revision) throw new Error('Putative terminator backup mismatched.');
@@ -467,7 +478,9 @@ async function fetchRegisteredBtedAsset(input, init = {}) {
       });
       const manifest = await releaseManifest;
       if (manifest.releaseVersion !== 'v0.4.0') throw new Error('Data manifest mismatched.');
-      asset = manifest.assets?.[decodeURIComponent(match[1])];
+      // Logical keys stay stable even when a file moves to the public PMID layout.
+      asset = experiment ? Object.values(manifest.assets || {}).find(entry => entry.url === url)
+        : manifest.assets?.[decodeURIComponent(match[1])];
     }
     if (asset?.url !== url ||
         !/^\/api\/assets\/v0\.4\.0--[0-9a-f]{64}$/.test(asset.fallback_url || '')) throw originalError || new Error('No matching backup asset.');
@@ -488,6 +501,7 @@ const ASSET_CACHE = 'bted-genome-slices-v1';
 const MAX_CACHED_SLICE = 512 * 1024;
 const MAX_CACHED_SLICES = 128;
 function immutableGenomeUrl(value) {
+  if (publicGemFile.test(value) || publicExperimentFile.test(value) || publicGtdbFile.test(value)) return true;
   if (/^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/[0-9a-f]{40}\/v0\.[345]\.0\//.test(value)) return true;
   if (/^https:\/\/huggingface\.co\/datasets\/liurulong\/terminator\/resolve\/[0-9a-f]{40}\/v0\.5\.1\/annotation-recovery\/2026-10-14\/genomes\/[A-Za-z0-9_.-]+\/genes\.gff3$/.test(value)) return true;
   try {
@@ -559,6 +573,38 @@ function signalValue(feature) {
   return Number.isFinite(number) ? Math.max(0, number) : 0;
 }
 
+function signalBar(feature, region, bpPerPx) {
+  const start = Number(feature.get('start'));
+  const end = Number(feature.get('end'));
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+  const left = (region.reversed ? region.end - end : start - region.start) / bpPerPx;
+  const right = (region.reversed ? region.end - start : end - region.start) / bpPerPx;
+  return { left, right: Math.max(left + 1, right) };
+}
+
+function signalHit(features, region, bpPerPx, source, x) {
+  let hit, highest = 0;
+  for (const feature of features) {
+    if (feature.get('source') !== source) continue;
+    const bar = signalBar(feature, region, bpPerPx);
+    if (!bar || x < bar.left || x >= bar.right) continue;
+    // At low zoom, overlapping minimum-width bars show the tallest signal.
+    const value = signalValue(feature);
+    if (value > highest) {
+      hit = feature;
+      highest = value;
+    }
+  }
+  return hit;
+}
+
+// JBrowse 4.3's multi-wiggle tooltip prints both bounds verbatim. Only the
+// tooltip uses 1-based inclusive coordinates; selection keeps the BigWig feature.
+function signalTooltip(feature) {
+  if (!feature) return undefined;
+  return { get: key => key === 'start' ? Number(feature.get('start')) + 1 : feature.get(key) };
+}
+
 export function paintMirroredSignal(ctx, features, region, bpPerPx, width, height = MIRROR_HEIGHT, scaleMax, scaleType = 'linear') {
   const baseline = height / 2;
   const observed = [...features].filter((feature) => ['plus', 'minus'].includes(feature.get('source')));
@@ -577,18 +623,14 @@ export function paintMirroredSignal(ctx, features, region, bpPerPx, width, heigh
   ctx.stroke();
   for (const feature of observed) {
     const source = feature.get('source');
-    const start = Number(feature.get('start'));
-    const end = Number(feature.get('end'));
-    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
-    const left = region.reversed ? (region.end - end) / bpPerPx : (start - region.start) / bpPerPx;
-    const span = Math.max(1, (end - start) / bpPerPx);
-    if (left + span < 0 || left > width) continue;
+    const bar = signalBar(feature, region, bpPerPx);
+    if (!bar || bar.right <= 0 || bar.left >= width) continue;
     const value = signalValue(feature);
     const fraction = scaleType === 'log' ? Math.log1p(value) / Math.log1p(maximum) : value / maximum;
     const magnitude = Math.min(1, fraction) * (baseline - 14);
     if (!magnitude) continue;
     ctx.fillStyle = source === 'plus' ? PLUS : MINUS;
-    ctx.fillRect(left, source === 'plus' ? baseline - magnitude : baseline + 1, span, magnitude);
+    ctx.fillRect(bar.left, source === 'plus' ? baseline - magnitude : baseline + 1, bar.right - bar.left, magnitude);
   }
   return maximum;
 }
@@ -785,6 +827,7 @@ export function downloadUrl(raw) {
   if (!url) return '';
   const parsed = new URL(url);
   if (parsed.origin === window.location.origin) return url;
+  if (publicGemFile.test(url) || publicExperimentFile.test(url) || publicGtdbFile.test(url)) return url;
   if (parsed.hostname === 'huggingface.co' &&
       /^\/datasets\/liurulong\/terminator\/resolve\/[0-9a-f]{40}\/(?:v0\.[34]\.0\/|v0\.5\.0\/(?:genomes\/(?:batter-\d{3}|experimental-only)\/[A-Za-z0-9_.-]+\/(?:reference|training|predictions|annotations|studies)\/|GTDB-TES-predictions\/genomes\/\d{4}\/GC[AF]_\d+\.\d+\/(?:reference|predictions|annotations)\/))/.test(parsed.pathname)) return url;
   return '';
@@ -805,6 +848,7 @@ function metadataFor(config, readConfObject, getConf) {
 export function visibleGff3(text, region) {
   const rows = [];
   for (const line of text.split(/\r?\n/)) {
+    if (line === '##FASTA') break;
     if (!line || line.startsWith('#')) continue;
     const fields = line.split('\t');
     if (fields.length !== 9) throw new Error('The source GFF3 has a malformed feature row.');
@@ -980,21 +1024,15 @@ export default class BTEDTrackPlugin {
       function hit(event) {
         const rect = canvasRef.current?.getBoundingClientRect();
         const region = regions?.[0];
-        if (!rect || !region || !features?.values) return undefined;
-        const source = event.clientY - rect.top < height / 2 ? 'plus' : 'minus';
-        const offset = event.clientX - rect.left;
-        const position = region.reversed ? region.end - offset * bpPerPx : region.start + offset * bpPerPx;
-        const tolerance = Math.max(1, bpPerPx * 3);
-        for (const feature of features.values()) {
-          if (feature.get('source') !== source) continue;
-          if (position >= Number(feature.get('start')) - tolerance && position <= Number(feature.get('end')) + tolerance) return feature;
-        }
-        return undefined;
+        if (!rect?.width || !region || !features?.values) return undefined;
+        const source = event.clientY - rect.top < rect.height / 2 ? 'plus' : 'minus';
+        const x = (event.clientX - rect.left) * width / rect.width;
+        return signalHit(features.values(), region, bpPerPx, source, x);
       }
       return h('canvas', {
         ref: canvasRef, width, height, 'aria-label': 'Experimental signal: plus strand above, minus strand below',
         style: { display: 'block', width: '100%', height },
-        onMouseMove: (event) => displayModel?.setFeatureUnderMouse?.(hit(event)),
+        onMouseMove: (event) => displayModel?.setFeatureUnderMouse?.(signalTooltip(hit(event))),
         onMouseLeave: () => displayModel?.setFeatureUnderMouse?.(undefined),
         onClick: (event) => { const feature = hit(event); if (feature) displayModel?.selectFeature?.(feature); },
       });
@@ -1074,17 +1112,23 @@ export default class BTEDTrackPlugin {
         return element;
       }
       if (element.name === 'LinearReferenceSequenceDisplay') {
-        element.stateModel = element.stateModel.extend(self => ({ views: {
-          get sequenceHeight() {
-            const strands = Number(self.showForwardActual) + Number(self.showReverseActual);
-            const bases = !isBtedEmbed() || getContainingView(self).bpPerPx <= 1;
-            return self.rowHeight * strands * (3 * Number(self.showTranslationActual) + Number(bases));
-          },
-        }, actions: {
-          afterAttach() {
-            if (isBtedEmbed()) self.rowHeight = 12;
-          },
-        } }));
+        element.stateModel = element.stateModel.extend(self => {
+          const originalMenu = self.trackMenuItems;
+          return { views: {
+            trackMenuItems() {
+              return withDownloadMenu(self, originalMenu());
+            },
+            get sequenceHeight() {
+              const strands = Number(self.showForwardActual) + Number(self.showReverseActual);
+              const bases = !isBtedEmbed() || getContainingView(self).bpPerPx <= 1;
+              return self.rowHeight * strands * (3 * Number(self.showTranslationActual) + Number(bases));
+            },
+          }, actions: {
+            afterAttach() {
+              if (isBtedEmbed()) self.rowHeight = 12;
+            },
+          } };
+        });
         return element;
       }
       if (element.name === 'LinearBasicDisplay') {
@@ -1200,7 +1244,7 @@ export default class BTEDTrackPlugin {
         ['Track total', count ? `${count} ${units}` : ''],
         ['Matched contigs', kind === 'reference' ? about.matched_contigs : ''],
         ['Assembly', original ? '' : about.assembly],
-        ['Conditions', kind === 'signal' ? about.conditions : ''],
+        ['Conditions', study ? about.conditions : ''],
         ['Signal values', kind === 'signal' ? metadata.signal_values : ''],
         ['Replicates', kind === 'signal' ? about.replicates : ''],
       ];
@@ -1250,7 +1294,7 @@ export default class BTEDTrackPlugin {
     // Scientific features use a small presentation copy; the portal controls placement.
     if (typeof document !== 'undefined' && document.head) {
       const style = document.createElement('style');
-      style.textContent = '.bted-feature-summary .MuiAccordionDetails-root>p,.bted-feature-summary .MuiAccordionDetails-root>hr{display:none}.bted-feature-summary .MuiAccordionSummary-content .MuiTypography-button{text-transform:none}.bted-feature-summary .MuiAccordionSummary-root,.bted-feature-summary .MuiAccordionSummary-root .MuiTypography-root,.bted-feature-summary .MuiAccordionSummary-root .MuiSvgIcon-root{color:#4b2d47!important}';
+      style.textContent = '.bted-feature-summary .MuiAccordionDetails-root>p,.bted-feature-summary .MuiAccordionDetails-root>hr{display:none}.bted-feature-summary .MuiAccordionSummary-content .MuiTypography-button{text-transform:none}.bted-feature-summary .MuiAccordionSummary-root,.bted-feature-summary .MuiAccordionSummary-root .MuiTypography-root,.bted-feature-summary .MuiAccordionSummary-root .MuiSvgIcon-root{color:#1E4E79!important}';
       document.head.append(style);
     }
     const widgetTitles = { BaseFeatureWidget: 'Feature details',
@@ -1753,13 +1797,22 @@ export default class BTEDTrackPlugin {
       try {
         const view = getContainingView(display);
         if (view.displayedRegions?.length !== 1 || !view.width) return null;
-        const left = view.pxToBp(0);
-        const right = view.pxToBp(view.width);
-        if (!left.refName || left.refName !== right.refName) return null;
-        const start = Math.max(1, Math.floor(Math.min(left.coord, right.coord)));
-        const end = Math.max(start, Math.ceil(Math.max(left.coord, right.coord)) - 1);
-        return { ref: left.refName, start, end };
+        const visible = view.roundedDynamicBlocks;
+        if (visible.length !== 1 || visible[0].end <= visible[0].start) return null;
+        const { refName, start, end } = visible[0];
+        return { ref: refName, start: start + 1, end };
       } catch { return null; }
+    }
+
+    async function visibleSequence(display, region) {
+      const track = getContainingTrack(display), sessionId = getRpcSessionId(track);
+      const { assemblyName } = getContainingView(display).displayedRegions[0];
+      const sequence = await getSession(display).rpcManager.call(sessionId, 'CoreGetSequence', {
+        sessionId, adapterConfig: readConfObject(track.configuration).adapter,
+        region: { assemblyName, refName: region.ref, start: region.start - 1, end: region.end },
+      });
+      if (sequence?.length !== region.end - region.start + 1) throw Error('The reference sequence is incomplete.');
+      return new Blob([`>${region.ref}:${region.start}-${region.end}\n`, sequence, '\n'], { type: 'text/plain;charset=utf-8' });
     }
 
     async function combinedDownload(display, format, region) {
@@ -1794,9 +1847,10 @@ export default class BTEDTrackPlugin {
           const isRegion = scope === 'visible';
           let blob;
           if (item.combined) blob = await combinedDownload(display, item.combined, isRegion ? region : null);
+          else if (isRegion && item.kind === 'sequence') blob = await visibleSequence(display, region);
           else {
             const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
-            if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+            if (response.status !== 200) throw new Error(`Download failed (${response.status}).`);
             blob = isRegion
               ? new Blob([visibleGff3(await fetchAndMaybeUnzipText({
                   readFile: async () => new Uint8Array(await response.arrayBuffer()),
@@ -1806,7 +1860,7 @@ export default class BTEDTrackPlugin {
           objectUrl = URL.createObjectURL(blob);
           const base = value(item.filename).replace(/[^A-Za-z0-9_.-]/g, '_') || 'BTED-track';
           const filename = isRegion
-            ? `${base.replace(/\.gff3(?:\.gz)?$/i, '')}.${region.ref.replace(/[^A-Za-z0-9_.-]/g, '_')}.${region.start}-${region.end}.gff3`
+            ? `${base.replace(/\.(?:gff3|fa)(?:\.gz)?$/i, '')}.${region.ref.replace(/[^A-Za-z0-9_.-]/g, '_')}.${region.start}-${region.end}.${item.kind === 'sequence' ? 'fa' : 'gff3'}`
             : base;
           const anchor = document.createElement('a');
           anchor.href = objectUrl;
@@ -1825,14 +1879,14 @@ export default class BTEDTrackPlugin {
       }
       return h(Dialog, { open: true, onClose: handleClose, title: 'Download track data', maxWidth: 'sm', fullWidth: true },
         h('div', { className: 'bted-download-dialog' },
-          h('style', null, '.bted-download-dialog{padding:0 22px 20px;color:#20342f;font:13px/1.5 Arial,sans-serif}.bted-download-dialog p{margin:0 0 14px;color:#50665d}.bted-download-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-top:1px solid #e0e9e5}.bted-download-row strong{font-size:13px}.bted-download-actions{display:flex;flex-wrap:wrap;gap:7px}.bted-download-actions button{min-height:34px;padding:6px 10px;border:1px solid #0f766e;border-radius:4px;background:#0f766e;color:white;font:700 12px Arial,sans-serif;cursor:pointer}.bted-download-actions button:disabled{opacity:.45;cursor:not-allowed}.bted-download-status{min-height:18px;color:#9b273f!important}@media(max-width:600px){.bted-download-dialog{padding:0 14px 16px}}'),
+          h('style', null, '.bted-download-dialog{padding:0 22px 20px;color:#0F172A;font:13px/1.5 Arial,sans-serif}.bted-download-dialog p{margin:0 0 14px;color:#475569}.bted-download-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-top:1px solid #E2E8F0}.bted-download-row strong{font-size:13px}.bted-download-actions{display:flex;flex-wrap:wrap;gap:7px}.bted-download-actions button{min-height:34px;padding:6px 10px;border:1px solid #1E4E79;border-radius:6px;background:#1E4E79;color:white;font:700 12px Arial,sans-serif;cursor:pointer}.bted-download-actions button:hover:not(:disabled){background:#163C5E;border-color:#163C5E}.bted-download-actions button:disabled{opacity:.45;cursor:not-allowed}.bted-download-status{min-height:18px;color:#9b273f!important}@media(max-width:600px){.bted-download-dialog{padding:0 14px 16px}}'),
           downloads.map((item, index) => h('div', { className: 'bted-download-row', key: `${item.kind}-${index}` },
             h('strong', null, item.label),
             h('div', { className: 'bted-download-actions' },
-              item.kind === 'endpoint' ? h('button', { type: 'button', disabled: busy || !region,
+              ['sequence', 'reference', 'endpoint'].includes(item.kind) ? h('button', { type: 'button', disabled: busy || !region,
                 title: region ? `${region.ref}:${region.start}-${region.end}` : 'Available only when one reference sequence is visible',
-                onClick: () => download(item, 'visible') }, 'Visible region GFF3') : null,
-              h('button', { type: 'button', disabled: busy, onClick: () => download(item, 'whole') }, 'Whole file')))),
+                onClick: () => download(item, 'visible') }, 'Visible region') : null,
+              h('button', { type: 'button', disabled: busy, onClick: () => download(item, 'whole') }, 'Full file')))),
           h('p', { className: 'bted-download-status', role: 'status' }, status)));
     }
 
@@ -1842,7 +1896,7 @@ export default class BTEDTrackPlugin {
         downloads = getConf(getContainingTrack(display), 'metadata')?.btedDownloads;
       } catch { return items; }
       if (!Array.isArray(downloads) || !downloads.length) return items;
-      const approved = downloads.filter((item) => item && ['endpoint', 'prediction', 'bigwig', 'reference', 'bed', 'provenance'].includes(item.kind) && value(item.label) && value(item.filename));
+      const approved = downloads.filter((item) => item && ['endpoint', 'prediction', 'augmentation', 'bigwig', 'reference', 'sequence', 'bed', 'provenance'].includes(item.kind) && value(item.label) && value(item.filename));
       if (!approved.length) return items;
       return [...items, { label: 'Download track data', priority: 50, onClick: () => {
         const session = getSession(display);

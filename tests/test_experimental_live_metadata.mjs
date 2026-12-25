@@ -18,7 +18,7 @@ test('public TSV limits fields while preserving source, sample and projection pr
   const data={assembly:{},sources:[source],projected_studies:[projected]},before=structuredClone(data);
   const tsv=experimentalMetadataTsv(data), [header,...lines]=tsv.trimEnd().split('\n'),keys=header.split('\t');
   const rows=lines.map(line=>Object.fromEntries(keys.map((key,i)=>[key,line.split('\t')[i] || ''])));
-  assert.equal(keys.length,22); assert.doesNotMatch(header,/source_id|gtdb_r207_|taxonomy_version|taxonomy_retrieved_at|taxonomy_source_url/);
+  assert.equal(keys.length,21); assert.doesNotMatch(header,/source_id|gtdb_r207_|taxonomy_version|taxonomy_retrieved_at|taxonomy_source_url/);
   assert(!keys.includes('evidence_class'));
   assert(!keys.includes('taxonomy_status'));
   assert.equal(rows.length,2);
@@ -34,16 +34,16 @@ test('public TSV limits fields while preserving source, sample and projection pr
   assert.deepEqual(data,before);
 });
 
-test("experimental assembly display names distinguish same-species references", () => {
+test("experimental assembly display helpers pass through D1 names without accession overrides", () => {
   const source = readFileSync(new URL("../site/assets/experimental-assemblies.js", import.meta.url), "utf8");
   const window = {};
   new Function("window", source)(window);
   const display = window.BTEDExperimentalAssemblies;
-  assert.equal(display.displayName("GCF_000005845.1", "Escherichia coli"), "Escherichia coli str. K-12 substr. MG1655");
-  assert.equal(display.displayName("GCF_000005845.2", "Escherichia coli"), "Escherichia coli str. K-12 substr. MG1655");
-  assert.equal(display.displayName("GCF_000750555.1", "Escherichia coli"), "Escherichia coli BW25113");
-  assert.equal(display.displayName("GCF_000195955.2", "Mycobacterium tuberculosis"), "Mycobacterium tuberculosis H37Rv");
-  assert.equal(display.displayName("GCF_000277735.2", "Mycobacterium tuberculosis"), "Mycobacterium tuberculosis H37RvBroad");
+  assert.equal(display.displayName("GCF_000005845.1", "Fallback A"), "Fallback A");
+  assert.equal(display.displayName("GCF_000005845.2", "Fallback B"), "Fallback B");
+  assert.equal(display.strainName("GCF_000750555.1", "Strain C"), "Strain C");
+  assert.equal(display.displayName("GCF_000195955.2", "Fallback D"), "Fallback D");
+  assert.equal(display.strainName("GCF_000277735.2", "Strain E"), "Strain E");
 });
 
 function fixture(predictionCount=0) {
@@ -54,7 +54,7 @@ function fixture(predictionCount=0) {
     metadata_json: JSON.stringify({ assay: "Term-seq", sample_strain: "Reviewed strain", raw_data_accessions: "GSE123" }) };
   const paper = { pmid: "123", paper_title: "D1 paper", published_year: 2026, doi: "10.123/example", citation_json: '{"authors":"A; B"}' };
   const assembly = { accession: id, organism_name: "D1 organism", strain: "D1 reference", prediction_count:predictionCount,prediction_run:'BATTER-TPE-20261014' };
-  const assets=[{ asset_key:"registered-file", logical_path:source.record_root, asset_kind:"gff3",byte_size:128,source_id:'S1' },
+  const assets=[{ asset_key:"registered-file", sha256:"a".repeat(64), logical_path:source.record_root, asset_kind:"gff3",byte_size:128,source_id:'S1' },
     ...['prediction.bed','prediction.gff3.gz'].map(name=>({asset_key:name,logical_path:`genomes/experimental-only/${id}/predictions/${assembly.prediction_run}/${name}`,is_public:1}))];
   const track = { source_id: "S1", is_public: 1, metadata_json: '{}' };
   const queries = [];
@@ -133,7 +133,7 @@ test("study metadata and ZIP manifest query D1 without static files, including r
   assert.equal(data.assembly.classifications.records[0].tax_id,227882);
   assert.deepEqual(data.downloads.map(({path,url})=>({path,url})), [
     { path: `${f.id}/metadata.tsv`, url: `/api/assemblies/${f.id}/metadata.tsv` },
-    { path: `${f.id}/studies/PMID_123/endpoints.gff3.gz`, url: "/api/assets/registered-file" },
+    { path: `${f.id}/studies/PMID_123/endpoints.gff3.gz`, url: "/api/assets/registered-file?sha256=" + "a".repeat(64) },
   ]);
   assert.equal(data.downloads[1].bytes,128);
   assert.equal(data.downloads[1].pmid,'123');
@@ -145,7 +145,7 @@ test("study metadata and ZIP manifest query D1 without static files, including r
   const tsv = await worker.fetch(new Request(`https://bted.example/api/assemblies/${f.id}/metadata.tsv`), f.env);
   assert.equal(tsv.headers.get("cache-control"), "no-store");
   const text = await tsv.text();
-  assert.match(text, /D1 changed assay/); assert.match(text, /D1 changed title/); assert.doesNotMatch(text, /dRNA-seq/);
+  assert.match(text, /D1 changed assay/); assert.match(text, /D1 changed title/); assert.doesNotMatch(text, /dRNA-seq|sample_strain|Reviewed strain/);
   assert.match(text,/taxonomy_system/); assert.match(text,/NCBI species/);
   assert(f.queries.some(sql => sql.includes('d.version=? AND d.genome_id=?')));
   assert(f.queries.every(sql => !sql.includes('ORDER BY r.rowid DESC')));
@@ -257,6 +257,17 @@ test("D1 descriptions merge grouped source accessions without changing sample-sp
   assert.equal(config.tracks[1].metadata.btedAbout.raw_data_url, "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM123");
 });
 
+test("the experimental TSV uses the current conditions directly from D1", async () => {
+  const rows = ['Reviewed conditions', 'Later revision'].map((conditions, i) =>
+    ({assembly: 'GCF_000009725.1', pmid: String(i+1), conditions}));
+  const payload = JSON.stringify(rows);
+  const env = {BTED_CURATED_METADATA:'on',
+    BTED_DB:{prepare:()=>({bind:()=>({first:async()=>({payload})})})}};
+  const response = await worker.fetch(new Request('https://bted.example/assets/experimental-metadata.tsv'),env);
+  assert.deepEqual((await response.text()).trim().split('\n').slice(1).map(r=>r.split('\t')[2]),
+    rows.map(r=>r.conditions));
+});
+
 test("unified genome TSVs partition the curated bulk table and track archives exclude related projects", async () => {
   const {curatePage, curateTracks, experimentalMetadataTsv} = await import('data:text/javascript;base64,' +
     Buffer.from(code + '\nexport {curatePage, curateTracks, experimentalMetadataTsv};').toString('base64'));
@@ -270,11 +281,16 @@ test("unified genome TSVs partition the curated bulk table and track archives ex
     }))
   })})})}};
   const [header,...lines] = bulk.replace(/\r?\n$/, "").split(/\r?\n/);
+  const fields = header.split('\t');
+  const publicRow = line => line.split('\t').filter((_,i)=>!['raw_data_accessions','sample_strain'].includes(fields[i])).join('\t');
+  const download = await worker.fetch(new Request('https://bted.example/assets/experimental-metadata.tsv'),env);
+  assert.equal(download.status,200);
+  assert((await download.text()) === [header,...lines].map(publicRow).join('\n')+'\n');
   const groups = Map.groupBy(lines, line=>line.split('\t')[6]);
   for (const [accession, expected] of groups) {
     const reference_status={status:'unified'};
     const sources=expected.map(line=>({publication_pmid:line.split('\t')[0],record_count:counts[accession+':'+line.split('\t')[0]]?.raw ?? Number(line.split('\t')[9]),
-      release_status:'published_standardized',metadata:{raw_data_accessions:'old'}}));
+      release_status:'published_standardized',metadata:{raw_data_accessions:'old',conditions:'pooled samples'}}));
     const page=await curatePage({assembly:{accession},reference_status,sources,projected_studies:[]},env);
     const published = [header,...expected].map(line=>{
       const fields=line.split('\t'), entry=counts[accession+':'+fields[0]];
@@ -282,12 +298,20 @@ test("unified genome TSVs partition the curated bulk table and track archives ex
         assert.equal(Number(fields[9]),entry.unique);
         assert.equal(page.publication_counts[fields[0]],entry.unique);
       }
-      return fields.filter((_,i)=>i!==12).join('\t');
+      return publicRow(line);
     }).join('\n')+'\n';
     assert(experimentalMetadataTsv(page)===published, accession);
     const tracks=sources.map(s=>({metadata:{btedAbout:{kind:'endpoint',pmid:s.publication_pmid}}}));
+    const signal={kind:'signal',pmid:sources[0].publication_pmid,conditions:'Signal sample only'};
+    tracks.push({metadata:{btedAbout:signal}});
     await curateTracks({tracks,metadata:{reference_status}},env,accession);
+    assert.equal(signal.conditions,'Signal sample only');
     for (const [i,s] of sources.entries()) {
+      const conditions=expected[i].split('\t')[fields.indexOf('conditions')];
+      assert(conditions.trim(),accession+':'+s.publication_pmid);
+      assert.doesNotMatch(conditions, /\bpool(?:ed|ing)\b|TTSs not separated/i);
+      assert.equal(s.metadata.conditions,conditions);
+      assert.equal(tracks[i].metadata.btedAbout.conditions,conditions);
       if (!s.metadata.related_archives) continue;
       const raw=expected[i].split('\t')[12], about=tracks[i].metadata.btedAbout;
       assert.equal(s.metadata.raw_data_accessions,raw);

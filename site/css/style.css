@@ -71,12 +71,18 @@
   --chart-cyano: #78935A;
   --chart-fusobacteriota: #B2674F;
   --chart-spirochaetota: #4B96B8;
+  --chart-unassigned: var(--text-label);
   --chart-other: #CBD5E1;
   --map-unvisited: #DCE5ED;
   --green-bg: #e8f5ef;
   --green: #176b4d;
+  --green-border: #b8d7ca;
   --amber-bg: #fff3d6;
   --amber: #8b5a00;
+  --amber-border: #e5c98b;
+  --danger: #9b2c2c;
+  --strand-plus: #0f766e;
+  --strand-minus: #be123c;
   --shadow: 0 6px 24px color-mix(in srgb, var(--text-primary) 4.5%, transparent);
   --surface-tint: var(--bg-page);
   --surface-border: var(--border-subtle);
@@ -316,7 +322,7 @@ main.page-shell { padding-top: 34px; padding-bottom: 60px; min-width: 0; }
   cursor: pointer;
 }
 .catalog-download-status { min-height: 0; margin: 0; padding: 0 12px; }
-.catalog-download-status:not(:empty) { min-height: 32px; padding-top: 5px; padding-bottom: 5px; background: #f2faf7; border: 1px solid #b8d7ca; }
+.catalog-download-status:not(:empty) { min-height: 32px; padding-top: 5px; padding-bottom: 5px; background: var(--green-bg); border: 1px solid var(--green-border); }
 .genome-table-wrap { border-top: 1px solid var(--line); }
 .genome-table { table-layout: fixed; font-size: 13px; }
 .genome-table th:nth-child(1) { width: 44px; }
@@ -338,7 +344,7 @@ main.page-shell { padding-top: 34px; padding-bottom: 60px; min-width: 0; }
 .row-action { display: inline-flex; min-height: 31px; align-items: center; justify-content: center; padding: 4px 9px; border-radius: 3px; font-size: 12px; font-weight: 700; text-decoration: none; }
 .row-action.primary { color: var(--white); background: var(--blue); border: 1px solid var(--blue); }
 .row-action.secondary { margin-left: 6px; color: var(--navy); background: var(--white); border: 1px solid var(--accent-border); }
-.row-action.edge { margin: 6px 0 0; color: #6b3d08; background: #fff7e6; border: 1px solid #d5a24a; }
+.row-action.edge { margin: 6px 0 0; color: var(--amber); background: var(--amber-bg); border: 1px solid var(--amber-border); }
 .row-action:hover { color: var(--white); background: var(--navy); border-color: var(--navy); }
 .directory-footnote { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
 
@@ -386,8 +392,8 @@ main.page-shell { padding-top: 34px; padding-bottom: 60px; min-width: 0; }
 .strand-legend > div { display: grid; grid-template-columns: 18px auto; column-gap: 8px; align-items: center; padding: 12px; background: var(--soft); border: 1px solid var(--line); }
 .strand-legend > div > span:last-child { grid-column: 2; color: var(--muted); font-size: 12px; }
 .strand-swatch { width: 12px; height: 12px; border-radius: 50%; }
-.strand-swatch.plus { background: #2563a6; }
-.strand-swatch.minus { background: #d2691e; }
+.strand-swatch.plus { background: var(--strand-plus); }
+.strand-swatch.minus { background: var(--strand-minus); }
 .browser-guide .section-note { margin: 0; }
 .browser-page {
   min-height: calc(100vh - 130px);
@@ -435,13 +441,13 @@ main.page-shell { padding-top: 34px; padding-bottom: 60px; min-width: 0; }
 }
 .assembly-summary p { max-width: 760px; margin: 0; color: var(--muted); }
 .assembly-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
-.edge-button { color: #6b3d08; background: #fff7e6; border-color: #d5a24a; }
-.edge-prototype-callout { display: flex; align-items: center; justify-content: space-between; gap: 26px; border-left: 4px solid #d5a24a; box-shadow: none; }
+.edge-button { color: var(--amber); background: var(--amber-bg); border-color: var(--amber-border); }
+.edge-prototype-callout { display: flex; align-items: center; justify-content: space-between; gap: 26px; border-left: 4px solid var(--amber-border); box-shadow: none; }
 .edge-prototype-callout h2 { margin-bottom: 7px; }
 .edge-prototype-callout p { max-width: 800px; margin: 0; color: var(--muted); }
 .edge-prototype-callout > a { flex: 0 0 auto; font-weight: 750; }
 
-.badge-pilot { color: #6b3d08; background: #fff1cf; }
+.badge-pilot { color: var(--amber); background: var(--amber-bg); }
 .edge-demo { max-width: 1180px; }
 .edge-search-heading { margin-bottom: 20px; }
 .edge-search-heading .record-title { max-width: 760px; }
@@ -452,7 +458,7 @@ main.page-shell { padding-top: 34px; padding-bottom: 60px; min-width: 0; }
 .edge-query-panel input:focus { outline: 2px solid var(--accent-border); outline-offset: 1px; border-color: var(--blue); }
 .edge-query-status { min-height: 22px; margin: 0; color: var(--muted); }
 .edge-query-status.success { color: var(--green); }
-.edge-query-status.error { color: #9b2c2c; }
+.edge-query-status.error { color: var(--danger); }
 .edge-query-status.loading { color: var(--blue); }
 .organism-profile { padding: 0; overflow: hidden; box-shadow: none; }
 .organism-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 28px; padding: 24px; }
@@ -757,11 +763,11 @@ main.page-shell { padding-top: 34px; padding-bottom: 60px; min-width: 0; }
 .genome-organism { font-style: normal; font-weight: 500; }
 .genome-data-counts { display: grid; justify-items: start; gap: 5px; white-space: nowrap; }
 .genome-assay-tags { display: flex; flex-wrap: wrap; gap: 5px; min-width: 110px; max-width: 220px; }
-.genome-assay-tag { display: inline-block; padding: 3px 7px; border-radius: 4px; color: #256456; background: #eaf5f0; font-size: 12px; line-height: 1.5; }
+.genome-assay-tag { display: inline-block; padding: 3px 7px; border-radius: 4px; color: var(--green); background: var(--green-bg); font-size: 12px; line-height: 1.5; }
 .genome-evidence, .genome-annotation { display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 7px; border-radius: 4px; font-size: 11px; font-weight: 500; }
 .genome-evidence b { font-weight: 750; font-variant-numeric: tabular-nums; }
-.genome-evidence.experimental { color: #256456; background: #eaf5f0; }
-.genome-evidence.prediction { color: #90581e; background: #fcf1e3; }
+.genome-evidence.experimental { color: var(--green); background: var(--green-bg); }
+.genome-evidence.prediction { color: var(--amber); background: var(--amber-bg); }
 .genome-evidence.training, .genome-annotation { color: var(--navy); background: var(--accent-soft); }
 .genome-evidence.unavailable, .genome-annotation.unavailable { color: var(--muted); background: var(--bg-page); }
 .genome-directory-table td [data-source-filter] { display: none; }
@@ -819,7 +825,7 @@ main.page-shell { padding-top: 34px; padding-bottom: 60px; min-width: 0; }
 .browser-share-status:not(:empty) { padding-bottom: 10px; }
 .browser-share-manual { display: block; width: calc(100% - 40px); margin: 0 20px 12px; padding: 8px; border: 1px solid var(--line); border-radius: 4px; font: 12px var(--font-sans); }
 .browser-share-manual[hidden] { display: none; }
-.browser-panel iframe { display: block; box-sizing: border-box; width: calc(100% - 16px); height: var(--browser-frame-height, 400px); margin: 0 8px 8px; border: 1px solid var(--border-subtle); border-radius: 6px; background: #fff; }
+.browser-panel iframe { display: block; box-sizing: border-box; width: calc(100% - 16px); height: var(--browser-frame-height, 400px); margin: 0 8px 8px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-card); }
 .browser-unavailable { padding: 20px; }
 .browser-unavailable h2 { margin: 2px 0 5px; }
 .browser-unavailable p:last-child { margin-bottom: 0; color: var(--muted); }
@@ -850,13 +856,13 @@ main.page-shell { padding-top: 34px; padding-bottom: 60px; min-width: 0; }
 .source-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .source-heading h4 { margin: 0; color: var(--text-primary); font-size: 14px; overflow-wrap: anywhere; }
 .source-heading strong { color: var(--navy); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.source-caveat { margin: 7px 0 0; color: #5a4a28; font-size: 12px; line-height: 1.45; }
+.source-caveat { margin: 7px 0 0; color: var(--text-label); font-size: 12px; line-height: 1.45; }
 .source-links { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0 0; color: var(--muted); font-size: 12px; }
 .source-links:empty { display: none; }
 .signal-present { color: var(--navy); font-weight: 700; }
 .badge { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 12px; font-size: 10px; font-weight: 750; white-space: nowrap; }
 .badge-published { color: var(--green); background: var(--green-bg); }
-.badge-review { color: #78510c; background: #fff2d7; }
+.badge-review { color: var(--amber); background: var(--amber-bg); }
 .study-downloads { margin-top: 3px; }
 .study-downloads .download-grid { display: flex; flex-wrap: wrap; gap: 8px; }
 .study-downloads .download-card { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; width: auto; padding: 6px 11px; border: 1px solid var(--line); border-radius: 7px; background: var(--soft); color: var(--navy); font-size: 12px; font-weight: 650; text-decoration: none; box-shadow: none; }
@@ -874,8 +880,8 @@ main.page-shell { padding-top: 34px; padding-bottom: 60px; min-width: 0; }
 .genome-computational-files { margin-top: 20px; padding: 12px 0; border-top: 1px solid var(--line); }
 .genome-computational-files summary { color: var(--navy); font-size: 13px; font-weight: 650; cursor: pointer; }
 .genome-computational-files .genome-download-actions { margin-top: 12px; }
-.audit-card { background: #fbfaf6; border-left: 3px solid #d0aa55; box-shadow: none; }
-.audit-card > p { margin: 12px 0 0; color: #57534b; font-size: 12px; }
+.audit-card { background: var(--bg-page); border-left: 3px solid var(--amber-border); box-shadow: none; }
+.audit-card > p { margin: 12px 0 0; color: var(--text-label); font-size: 12px; }
 .muted, .empty-state { color: var(--muted); }
 .empty-state { padding: 15px; background: var(--soft); }
 
@@ -1086,7 +1092,9 @@ html[data-guide-view] .browser-panel { margin: 0; }
 .anatomy-rule { fill: none; stroke: var(--border-subtle); }
 .anatomy-header { fill: var(--bg-page); stroke: var(--border-subtle); }
 .anatomy-badge { fill: var(--bg-card); stroke: var(--accent-border); }
-.anatomy-zone { fill: var(--accent-soft); }
+.anatomy-zone { fill: currentColor; fill-opacity: .09; }
+.anatomy-limit { fill: none; stroke: currentColor; stroke-dasharray: 3 3; }
+.anatomy-flag { stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
 .anatomy-pin circle { fill: var(--bg-card); stroke: var(--accent); stroke-width: 1; }
 .anatomy-pin text { fill: var(--accent); font: 600 11px var(--font-sans); }
 .control-icon { fill: var(--accent); }
@@ -1100,7 +1108,6 @@ html[data-guide-view] .browser-panel { margin: 0; }
 .concept-number { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-right: 8px; border: 1px solid var(--accent-border); border-radius: 50%; color: var(--accent); font-size: 12px; }
 .anatomy-plus { fill: var(--strand-plus); }
 .anatomy-minus { fill: var(--strand-minus); }
-.anatomy-pole { fill: none; stroke: #1f2937; stroke-width: 1.25; }
 .anatomy-leader { fill: none; stroke: var(--text-muted); }
 .anatomy-axis { fill: none; stroke: #82919b; }
 .anatomy-signal-background-plus { fill: #f8fbfa; }
@@ -1180,11 +1187,11 @@ html[data-guide-view] .browser-panel { margin: 0; }
 
 /* Promoter-style external details: no iframe drawer or page-bottom jump. */
 .browser-workspace { position: relative; min-width: 0; }
-.browser-feature-details { position: fixed; top: 90px; right: 18px; z-index: 25; display: flex; flex-direction: column; width: min(384px, calc(100% - 24px)); max-height: calc(100dvh - 108px); border: 1px solid var(--border-subtle); border-radius: 8px; background: #fff; overflow: hidden; box-shadow: 0 8px 28px color-mix(in srgb, var(--text-primary) 16%, transparent); }
+.browser-feature-details { position: fixed; top: 90px; right: 18px; z-index: 25; display: flex; flex-direction: column; width: min(384px, calc(100% - 24px)); max-height: calc(100dvh - 108px); border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-card); overflow: hidden; box-shadow: 0 8px 28px color-mix(in srgb, var(--text-primary) 16%, transparent); }
 .browser-feature-details[hidden] { display: none; }
 .browser-feature-details-heading { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .browser-feature-details-heading h2 { margin: 0; font-size: 16px; }
-.browser-feature-details-heading button { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; background: #fff; color: var(--ink); font: inherit; cursor: pointer; }
+.browser-feature-details-heading button { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; background: var(--bg-card); color: var(--ink); font: inherit; cursor: pointer; }
 .browser-feature-details-heading button:hover { background: var(--bg-page); }
 .browser-feature-details-heading button:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
 [data-feature-details-content] { display: block; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 8px; }
@@ -1223,8 +1230,8 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
 .collection-home .hero-diagram { padding: 22px 20px 16px; border: 1px solid var(--home-border); border-radius: 12px; box-shadow: var(--home-shadow); }
 .collection-home .hero-diagram figcaption { font-size: 12px; }
 .collection-home .diagram-heading { padding-bottom: 12px; }
-.collection-primary { background: var(--navy); color: #fff; padding: 12px 20px; margin-top: 8px; }
-.collection-primary:hover { background: var(--accent-hover); color: #fff; }
+.collection-primary { background: var(--navy); color: var(--bg-card); padding: 12px 20px; margin-top: 8px; }
+.collection-primary:hover { background: var(--accent-hover); color: var(--bg-card); }
 .home-section-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 24px; margin-bottom: 22px; }
 .home-section-heading h2 { margin: 0; color: var(--navy-dark); font-size: 24px; font-weight: 650; letter-spacing: -.025em; }
 .home-section-heading p { margin: 0; color: var(--muted); font-size: 14px; }
@@ -1261,7 +1268,7 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
 .home-search form { display: flex; gap: 10px; }
 .home-search-field { position: relative; flex: 1; min-width: 0; }
 .home-search-field > svg { position: absolute; width: 18px; height: 18px; left: 15px; top: 16px; color: var(--muted); }
-.home-search input, .home-filter-field input, .home-phylum-toolbar select { width: 100%; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--white); font-size: 14px; }
+.home-search input, .home-filter-field input { width: 100%; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--white); font-size: 14px; }
 .home-search input { height: 50px; padding: 12px 40px 12px 44px; }
 .home-search input::-webkit-search-cancel-button, .home-filter-field input::-webkit-search-cancel-button { display: none; }
 .home-search-field > button, .home-filter-field > button { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 21px; }
@@ -1270,7 +1277,7 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
 .home-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 12px; }
 .home-examples button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 20px; background: var(--white); color: var(--navy); font: 12px var(--font-mono); line-height: 1.5; }
 .home-examples button:hover { background: var(--soft); border-color: var(--blue); }
-.home-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 36px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); overflow: hidden; box-shadow: var(--home-shadow); }
+.home-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 36px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); overflow: hidden; box-shadow: var(--home-shadow); }
 .home-metrics > * { display: flex; flex-direction: column; gap: 2px; padding: 24px 20px; min-width: 0; text-decoration: none; }
 .home-metrics > * + * { border-left: 1px solid var(--line); }
 .home-metrics strong { position: relative; min-height: 40px; color: var(--text-primary); font-size: 30px; font-weight: 700; letter-spacing: -.03em; }
@@ -1303,14 +1310,19 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
 .home-legend-item { display: inline-flex; align-items: center; gap: 6px; padding: 0; background: none; border: 0; color: var(--text-secondary); font-size: 13px; }
 .home-legend-item > i { width: 9px; height: 9px; border-radius: 50%; }
 .home-legend-item .data-number { color: var(--text-label); font-size: 12px; }
-.home-phylum-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 15px 24px; border-bottom: 1px solid var(--line); }
+.home-phylum-toolbar { padding: 15px 24px; border-bottom: 1px solid var(--line); }
 .home-filter-field { position: relative; width: 280px; max-width: 100%; }
 .home-filter-field input { padding: 9px 38px 9px 12px; }
-.home-phylum-toolbar > label { display: flex; align-items: center; gap: 10px; font-size: 12px; white-space: nowrap; color: var(--muted); }
-.home-phylum-toolbar select { width: auto; padding: 9px 12px; }
 .home-phylum-scroll { position: relative; min-height: 456px; overflow-x: auto; }
 .home-phylum-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .home-phylum-table th { background: var(--bg-card); text-align: left; font-size: 13px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
+.home-phylum-table th button { position: relative; min-height: 42px; padding: 0 18px 0 0; border: 0; background: none; color: inherit; text-align: inherit; font: inherit; }
+.home-phylum-table th button::before, .home-phylum-table th button::after { content: ""; position: absolute; right: 1px; top: 50%; border-inline: 4px solid transparent; opacity: .4; }
+.home-phylum-table th button::before { margin-top: -6px; border-bottom: 5px solid currentColor; }
+.home-phylum-table th button::after { margin-top: 1px; border-top: 5px solid currentColor; }
+.home-phylum-table th[aria-sort] button, .home-phylum-table th button:hover { color: var(--blue); }
+.home-phylum-table th[aria-sort] button::before, .home-phylum-table th[aria-sort] button::after { opacity: .15; }
+.home-phylum-table th[aria-sort="ascending"] button::before, .home-phylum-table th[aria-sort="descending"] button::after { opacity: 1; }
 .home-phylum-table th small { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; text-transform: none; letter-spacing: 0; }
 .home-phylum-table th, .home-phylum-table td { padding: 13px 16px; border-bottom: 1px solid var(--line); }
 .home-phylum-table :is(th, td):first-child { padding-left: 24px; }
@@ -1372,7 +1384,7 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
 [data-inspect-tracks] small { display: block; margin-top: 3px; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
 .home-track-file { color: var(--text-secondary); font: 12px var(--font-mono); white-space: nowrap; }
 .home-inspect ul { padding-left: 18px; margin: 0; font-size: 13px; }
-.home-inspect-downloads { display: flex; flex-wrap: wrap; gap: 8px; }
+.home-inspect-downloads:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; }
 .home-inspect-downloads a { overflow-wrap: anywhere; font: 12px/1.5 var(--font-mono); padding: 8px 10px; }
 .home-inspect [role="status"] { color: var(--muted); font-size: 13px; }
 .home-inspect-footer { display: flex; flex-wrap: wrap; justify-content: end; gap: 10px; padding: 16px 24px; border-top: 1px solid var(--line); background: var(--soft); }
@@ -1383,11 +1395,7 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
 .collection-home[data-load-state="loading"] [data-home-total] { color: transparent; background: var(--soft); border-radius: 6px; }
 [data-home-matches][data-state="loading"], [data-inspect-downloads][data-state="loading"] { min-height: 120px; margin: 16px; background: repeating-linear-gradient(to bottom, var(--soft) 0 22px, transparent 22px 44px); }
 @media (max-width: 1000px) {
-  .home-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .home-metrics > * { padding: 20px 16px; }
-  .home-metrics .home-download-guide { grid-column: 1 / -1; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px 18px; border-left: 0; border-top: 1px solid var(--line); }
-  .home-metrics .home-download-guide > * { min-height: 0; }
-  .home-metrics .home-formats { font-size: 18px; line-height: 1.5; }
 }
 @media (max-width: 760px) {
   .home-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1398,9 +1406,8 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
   .home-phylum-summary a { align-self: flex-start; }
   .home-composition { padding: 20px 16px; min-height: 210px; }
   .home-composition-heading { flex-direction: column; gap: 3px; min-height: 42px; }
-  .home-phylum-toolbar { align-items: stretch; flex-direction: column; padding: 14px 16px; }
+  .home-phylum-toolbar { padding: 14px 16px; }
   .home-filter-field { width: 100%; }
-  .home-phylum-toolbar > label { justify-content: space-between; }
   .home-phylum-table { min-width: 760px; }
   .home-phylum-footer { padding: 14px 16px; }
 }
@@ -1412,6 +1419,7 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
   .home-search-field > svg { left: 12px; width: 16px; }
   .home-metrics > * { padding: 16px 12px; }
   .home-metrics strong { font-size: 25px; }
+  .home-metrics .home-formats { font-size: clamp(12px, 3.6vw, 16px); }
   .home-metrics > * > span { font-size: 13px; }
   .home-tabs { width: 100%; }
   .home-tabs button { flex: 1; padding: 8px 7px; font-size: 12px; white-space: nowrap; }
@@ -1473,29 +1481,19 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
 .collection-directory .genome-directory-table { table-layout: fixed; border-collapse: separate; border-spacing: 0; min-width: 1100px; font-size: 13px; }
 .collection-directory .genome-directory-table th { position: sticky; top: 0; z-index: 2; padding: 10px 12px; background: var(--soft); border-bottom: 1px solid var(--directory-line); font-size: 12px; white-space: normal; }
 .collection-directory .genome-directory-table th:nth-child(1) { width: 16%; }
-.collection-directory .genome-directory-table th:nth-child(2) { width: 10%; }
-.collection-directory .genome-directory-table th:nth-child(3) { width: 16%; }
-.collection-directory .genome-directory-table th:nth-child(4) { width: 15%; }
-.collection-directory .genome-directory-table th:nth-child(5) { width: 13%; text-align: right; }
-.collection-directory .genome-directory-table th:nth-child(5) button { text-align: right; }
-.collection-directory .genome-directory-table th:nth-child(6) { width: 19%; text-align: right; }
-.collection-directory .genome-directory-table th:last-child { width: 11%; }
+.collection-directory .genome-directory-table th:nth-child(2) { width: 11%; }
+.collection-directory .genome-directory-table th:nth-child(3) { width: 22%; }
+.collection-directory .genome-directory-table th:nth-child(4) { width: 12%; text-align: right; }
+.collection-directory .genome-directory-table th:nth-child(4) button { text-align: right; }
+.collection-directory .genome-directory-table th:nth-child(5) { width: 18%; text-align: right; }
+.collection-directory .genome-directory-table th:nth-child(6) { width: 12%; }
+.collection-directory .genome-directory-table th:last-child { width: 9%; }
 :is([data-directory-collection="gtdb"], [data-directory-collection="gem"]) .genome-directory-table { min-width: 920px; }
 :is([data-directory-collection="gtdb"], [data-directory-collection="gem"]) .genome-directory-table th:nth-child(1) { width: 18%; }
 :is([data-directory-collection="gtdb"], [data-directory-collection="gem"]) .genome-directory-table th:nth-child(2) { width: 12%; }
 :is([data-directory-collection="gtdb"], [data-directory-collection="gem"]) .genome-directory-table th:nth-child(3) { width: 25%; }
-:is([data-directory-collection="gtdb"], [data-directory-collection="gem"]) .genome-directory-table th:nth-child(4) { width: 15%; text-align: right; }
-:is([data-directory-collection="gtdb"], [data-directory-collection="gem"]) .genome-directory-table th:nth-child(4) button { text-align: right; }
-:is([data-directory-collection="gtdb"], [data-directory-collection="gem"]) .genome-directory-table th:nth-child(5) { width: 18%; }
+:is([data-directory-collection="gtdb"], [data-directory-collection="gem"]) .genome-directory-table th:nth-child(4) { width: 15%; }
 :is([data-directory-collection="gtdb"], [data-directory-collection="gem"]) .genome-directory-table th:last-child { width: 12%; text-align: left; }
-.collection-directory[data-directory-collection="experimental"] .genome-directory-table { min-width: 1180px; }
-.collection-directory[data-directory-collection="experimental"] .genome-directory-table th:nth-child(1) { width: 15%; }
-.collection-directory[data-directory-collection="experimental"] .genome-directory-table th:nth-child(3) { width: 14%; }
-.collection-directory[data-directory-collection="experimental"] .genome-directory-table th:nth-child(4) { width: 12%; }
-.collection-directory[data-directory-collection="experimental"] .genome-directory-table th:nth-child(5) { width: 12%; }
-.collection-directory[data-directory-collection="experimental"] .genome-directory-table th:nth-child(6) { width: 17%; }
-.collection-directory[data-directory-collection="experimental"] .genome-directory-table th:nth-child(7) { width: 11%; }
-.collection-directory[data-directory-collection="experimental"] .genome-directory-table th:last-child { width: 9%; }
 .collection-directory .genome-directory-table td { padding: 12px; border-top: 0; border-bottom: 1px solid var(--border-subtle); }
 .collection-directory .genome-directory-table tbody tr:hover { background: var(--accent-soft); }
 .collection-directory .genome-directory-table small { font-size: 11px; }
@@ -1539,21 +1537,18 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
 .genome-heading .genome-counts small { font-size: 13px; }
 .genome-section-nav { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 18px 0 24px; }
 .reference-status { display: inline-flex; align-items: center; width: fit-content; max-width: 100%; margin-top: 6px; padding: 4px 9px; border-radius: 5px; font-size: 12px; line-height: 1.45; font-weight: 600; white-space: normal; }
-.reference-status-original { color: #79501a; background: #fff4df; border: 1px solid #ead5ae; }
+.reference-status-original { color: var(--amber); background: var(--amber-bg); border: 1px solid var(--amber-border); }
 .source-processing { color: var(--muted); font-size: 14px; line-height: 1.75; }
 .genome-section-nav a { color: var(--blue); font-size: 14px; text-decoration: none; padding: 4px 0; }
 .genome-section-nav a:hover { text-decoration: underline; }
 .genome-page :is(#genome-overview, #genome-browser, #genome-studies, #genome-downloads) { scroll-margin-top: 96px; }
-.genome-reference { background: #fff; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 24px; }
+.genome-reference { background: var(--bg-card); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 24px; }
 .genome-reference .genome-provenance, .genome-reference .genome-overview { border: 0; background: none; margin: 0; }
 .genome-reference .genome-overview { border-top: 1px solid var(--line); border-radius: 0; }
 .overview-heading { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between; align-items: baseline; margin-bottom: 20px; }
 .overview-heading h2 { margin: 0; }
 .overview-heading > a { font-size: 14px; }
 .taxonomy-meta { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: baseline; margin: 0 0 18px; color: var(--muted); font-size: 13px; }
-.taxonomy-supplement { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
-.taxonomy-supplement summary { cursor: pointer; color: var(--blue); font-weight: 600; font-size: 14px; line-height: 1.6; }
-.taxonomy-supplement[open] summary { margin-bottom: 16px; }
 .genome-page .study-card { margin: 10px 0; padding: 12px 16px; border-radius: 12px; border-color: var(--surface-border); box-shadow: var(--surface-shadow); }
 .genome-page .study-card > header h3 { font-size: 16px; line-height: 1.4; }
 .genome-page .study-citation { margin: 3px 0 0; font-size: 12px; line-height: 1.5; }
@@ -1575,33 +1570,13 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
 .genome-page .source-evidence p, .genome-page .source-links, .genome-page .source-reuse { font-size: 13px; line-height: 1.5; }
 [data-study-load-status]:empty, [data-package-status]:empty { display: none; }
 .study-download-panel { margin: 32px 0; padding: 20px 24px; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 12px; box-shadow: var(--surface-shadow); }
-.study-download-panel .section-heading { align-items: center; flex-wrap: wrap; gap: 10px 20px; margin-bottom: 12px; }
+.study-download-panel .section-heading { align-items: center; flex-wrap: wrap; gap: 10px 20px; margin-bottom: 0; }
 .study-download-panel h2, .study-download-panel h3 { margin: 0; }
 .study-download-panel h2 { font-size: 22px; }
 .study-download-panel [data-download-summary] { margin: 3px 0 0; font-size: 13px; }
 .study-download-panel .package-status:empty { display: none; }
-[data-study-download-list] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; align-items: start; }
-.study-metadata-download { grid-column: 1 / -1; }
-.study-download-group { border-top: 1px solid var(--line); }
-.study-download-group summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; min-height: 44px; padding: 10px 0; cursor: pointer; font-size: 13px; color: var(--accent); }
-.study-download-group summary::before { content: "+"; width: 12px; font-weight: 600; }
-.study-download-group[open] summary::before { content: "−"; }
-.study-download-group summary span:first-of-type { font-weight: 600; }
-.study-download-group summary span:last-child { margin-left: auto; color: var(--muted); }
-.study-download-group ul, .study-metadata-download { margin: 0; padding: 0; list-style: none; }
-.study-download-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 13px; }
-.download-filename { overflow-wrap: anywhere; color: var(--navy); }
-.study-download-row small { display: block; margin-top: 4px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
-.download-size { color: var(--muted); white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
-.study-download-row a { white-space: nowrap; }
-.prediction-downloads { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 18px; margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
-.prediction-download-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
-.prediction-download-summary h3 { font-size: 15px; }
-.prediction-download-summary span { color: var(--text-muted); font-size: 13px; }
-.prediction-downloads .genome-download-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.prediction-downloads .button { font-size: 13px; padding: 7px 10px; min-height: 36px; }
-.prediction-downloads > p { flex-basis: 100%; margin: 0; font-size: 13px; }
-.prediction-downloads[hidden] { display: none; }
+.study-download-panel .genome-download-actions .button { font-size: 13px; }
+.study-download-panel [hidden] { display: none; }
 @media (max-width: 900px) {
   .genome-heading { grid-template-columns: 1fr; gap: 20px; }
   .collection-directory .genome-taxonomy-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1638,11 +1613,6 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
   .overview-heading { gap: 10px; }
   .study-download-panel { padding: 16px; }
   .study-download-panel > .section-heading { flex-direction: row; align-items: center; text-align: left; gap: 10px; }
-  .study-download-panel > .section-heading > .button { padding: 8px 10px; font-size: 12px; }
-  [data-study-download-list] { grid-template-columns: 1fr; }
-  .study-download-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; }
-  .study-download-row > div { grid-column: 1 / -1; }
-  .download-size { text-align: left; }
 }
 @media (pointer: coarse) { .collection-directory .button, .collection-directory .genome-filter-reset { min-height: 44px; } }
 
@@ -1680,10 +1650,6 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
 .genome-page .study-card > header { border: 0; padding-bottom: 0; margin-bottom: 7px; gap: 8px 20px; }
 .genome-page .study-card .study-source-list .source-evidence:first-child { border-top: 0; }
 .genome-downloads { background: var(--white); border-radius: 12px; }
-.genome-downloads [data-batter-downloads] { display: grid; gap: 0; width: 100%; }
-.download-file-link { display: flex; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); text-decoration: none; font-size: 14px; }
-.download-file-link::after { content: "Download ↓"; margin-left: auto; padding-left: 16px; font-size: 12px; }
-.download-file-link:hover { text-decoration: underline; text-underline-offset: 4px; }
 .genome-download-actions a[data-format]::before { content: attr(data-format); margin-right: 8px; padding: 2px 6px; font: 11px var(--font-mono); font-variant-numeric: tabular-nums; border: 1px solid var(--surface-border); border-radius: 4px; background: var(--surface-tint); }
 .notes-visual-legend { padding: 0; margin: 0 0 18px; }
 .notes-visual-legend svg { width: 36px; height: 20px; color: var(--blue); }
@@ -1802,6 +1768,8 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
   .browser-open { padding-inline: 9px; font-size: 11px; }
   .contact-card, .lab-resource, .lab-banner { padding: 20px 16px; }
   .notes-table tbody th { width: 112px; }
+  .notes-concept-table { min-width: 0; }
+  .notes-concept-table :is(th, td) { overflow-wrap: anywhere; }
   .notes-table th, .notes-table td { padding: 9px 8px; }
   .notes-content h2 { font-size: 26px; }
   .usage-metrics { gap: 8px; }
@@ -1843,10 +1811,9 @@ main.collection-home { padding-top: 48px; padding-bottom: 64px; }
 .genome-title .genome-organism, .genome-organism { font-style: normal; }
 .taxon-name { font-family: var(--font-sans); font-style: italic; font-weight: inherit; }
 .collection-directory .genome-taxonomy-label small { display: inline; font: inherit; color: inherit; }
-.download-file-link { color: var(--text-primary); }
-.download-file-link::after { color: var(--accent); }
 .format-badge, .method-badge, .home-formats, .genome-download-actions a[data-format]::before { font-family: var(--font-mono); font-weight: 500; color: var(--text-label); }
 .home-examples [data-home-phylum-example] { font-family: var(--font-sans); }
+.home-examples [data-home-genus-example] { font-family: var(--font-sans); font-style: italic; }
 @media (max-width:600px) {
   .home-section-heading h2, .collection-phyla-heading h2 { font-size: 27px; }
   .home-phylum-summary { gap: 16px; }

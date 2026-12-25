@@ -97,6 +97,7 @@ test('each search opens only its first matching collection, preserving counts an
     });
     scope.input.value='GCF_TEST';await scope.search();
     const groups=scope.matches.children,first=totals.findIndex(n=>n>0);
+    if (first >= 0) assert.match(groups[first].textContent, /Not assigned/);
     assert.deepEqual(groups.map(group=>group.open),totals.map((_,i)=>i===first));
     assert(groups.every((group,i)=>group.children[0].textContent.includes(String(totals[i]))));
     assert.equal(requests,3);
@@ -131,4 +132,26 @@ test('local uncached responses are identified rather than labelled as a database
   const {scope, $} = setup(async()=>Response.json({error:'local_preview_not_cached'},{status:503}));
   scope.input.value='GCF_TEST'; await scope.search();
   assert(scope.matches.children.every(child=>child.textContent.includes('local preview')));
+});
+
+test('phylum columns use raw metrics and keep missing values last in either direction', () => {
+  const phyla = [
+    {phylum:'B', genomes:8, endpoints:3, density:{median:2.34}, assembly_length:{median_bp:1000001}},
+    {phylum:'A', genomes:8, endpoints:7, density:{median:2.33}, assembly_length:{median_bp:1000002}},
+    {phylum:'C', genomes:1, endpoints:0, density:null, assembly_length:{median_bp:null}}
+  ];
+  const scope = {phyla, active:'experimental', sortButtons:[], phylumLabel:name=>name};
+  runInNewContext(source.slice(source.indexOf('  function sortPhyla('), source.indexOf('  sortButtons.forEach(control => control.addEventListener')), scope);
+  const order = (field, desc) => {
+    scope.sortPhyla(field, desc);
+    return phyla.map(row => row.phylum).join('');
+  };
+  assert.equal(order('genomes', true), 'ABC');
+  assert.equal(order('phylum', true), 'CBA');
+  assert.equal(order('metric', false), 'CBA');
+  scope.active = 'gtdb';
+  assert.equal(order('metric', false), 'ABC');
+  assert.equal(order('metric', true), 'BAC');
+  assert.equal(order('length', false), 'BAC');
+  assert.equal(order('length', true), 'ABC');
 });

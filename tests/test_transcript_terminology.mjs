@@ -4,16 +4,26 @@ import {readFileSync} from 'node:fs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 
-test('experimental collection display copy is consistent in registry, snapshot and Worker', () => {
-  const {experimental} = JSON.parse(read('data/registry/collections.json'));
-  const snapshot = JSON.parse(read('data/registry/home_statistics.json')).collections.find(row => row.collection === 'experimental');
-  assert.equal(experimental.label, 'Experimental transcript 3′ ends');
-  assert.equal(experimental.description, 'Published transcript 3′-end records with predictions and available signal tracks.');
-  assert.equal(snapshot.label, experimental.label);
-  assert.equal(snapshot.description, experimental.description);
+test('collection display copy is consistent in registry, snapshot and Worker', () => {
+  const registry = JSON.parse(read('data/registry/collections.json'));
+  const snapshotRaw = read('data/registry/home_statistics.json');
+  const snapshotCollections = JSON.parse(snapshotRaw).collections;
   const worker = read('worker/src/worker.js');
-  assert(worker.includes('label: "' + experimental.label + '"'));
-  assert(worker.includes('description: "' + experimental.description + '"'));
+  for (const key of ['experimental', 'gtdb', 'gem']) {
+    const entry = registry[key];
+    const snapshot = snapshotCollections.find(row => row.collection === key);
+    assert.equal(snapshot.label, entry.label, key);
+    assert.equal(snapshot.description, entry.description, key);
+    assert(worker.includes(`label: "${entry.label}"`), key);
+    assert(worker.includes(`description: "${entry.description}"`), key);
+  }
+  assert.equal(registry.experimental.label, 'Experimental transcript 3′ ends');
+  assert.equal(registry.experimental.description, 'Published transcript 3′-end records with predictions and available signal tracks.');
+  assert.equal(registry.gtdb.label, 'GTDB');
+  assert.equal(registry.gtdb.description, 'Predicted terminators in GTDB assemblies.');
+  assert.equal(registry.gem.label, 'GEM');
+  assert.equal(registry.gem.description, 'Predicted terminators and putative terminators in the GEM collection.');
+  assert.doesNotMatch(snapshotRaw, /GTDB predictions|BATTER-TPE|GTDB R207\.0|augmented regions/);
 });
 
 test('public copy does not reintroduce old collection and record labels', () => {
@@ -22,7 +32,7 @@ test('public copy does not reintroduce old collection and record labels', () => 
     'site/assets/study-metadata.js', 'site/assets/batter-browser.js', 'worker/src/worker.js',
     'jbrowse-plugin/src/plugin.js']) {
     const source = read(path);
-    assert.doesNotMatch(source, /Experimental 3[′'] ends|Published RNA 3′-end records|(?<!transcript )3′-end records/, path);
+    assert.doesNotMatch(source, /Experimental 3[′'] ends|Published RNA 3′-end records|(?<![Tt]ranscript )3′-end records/, path);
   }
 });
 

@@ -6,8 +6,8 @@
 <section id="data-types">
 <h2>1. Data types</h2>
 <dl class="notes-definitions">
-<div><dt>Experimental transcript 3′ ends</dt><dd>BTED collects transcript 3′ ends from published studies. Single-nucleotide coordinates are either reported by the original authors or determined by BTED through reanalysis of the corresponding data.</dd></div>
-<div><dt>Putative terminators</dt><dd>RNA stem-loop structures are frequently associated with transcript 3′ ends downstream of bacterial protein-coding genes, in both Rho-independent and Rho-dependent termination. These structures are often conserved downstream of homologous genes in closely related species. Using the data augmentation pipeline described by <a href="https://doi.org/10.1186/s40168-026-02454-1">Jin et al. (<em>Microbiome</em>, 2026)</a>, candidate 3′-end-associated stem-loop regions were identified across bacterial genomes and are included in BTED as putative terminators.</dd></div>
+<div><dt>Experimental transcript 3′ ends</dt><dd>All experimental transcript 3′ ends in the current BTED release are derived from published Term-seq, Rend-seq, SEnd-seq, or Nanopore native RNA-seq datasets.</dd></div>
+<div><dt>Putative terminators</dt><dd>RNA stem-loop structures are associated with transcript 3′ ends downstream of bacterial protein-coding genes, in both Rho-independent and Rho-dependent termination. These structures are often conserved downstream of homologous genes in closely related species. Using the data augmentation pipeline described by <a href="https://doi.org/10.1186/s40168-026-02454-1">Jin et al. (<em>Microbiome</em>, 2026)</a>, candidate 3′-end-associated stem-loop regions were identified across bacterial genomes and are included in BTED as putative terminators.</dd></div>
 <div><dt>Predicted terminators</dt><dd>Genomic regions predicted to contain transcription terminators in genome-wide scans by the BATTER deep-learning model (<a href="https://doi.org/10.1186/s40168-026-02454-1">Jin et al., <em>Microbiome</em>, 2026</a>).</dd></div>
 </dl>
 </section>
@@ -19,107 +19,117 @@
 </section>
 <section id="sequencing-methods">
 <h2>3. Sequencing methods</h2>
-<p>The studies included in BTED used the following sequencing methods to identify transcript 3′ ends.</p>
+<p>Experimental transcript 3′ ends in BTED are derived from published studies using the following sequencing methods.</p>
 <dl class="notes-definitions notes-assays">
-<div><dt>Term-seq</dt><dd>Term-seq maps RNA 3′ ends at single-nucleotide resolution by directly ligating sequencing adapters to exposed RNA 3′ ends before RNA fragmentation and reverse transcription (<a href="https://doi.org/10.1126/science.aad9822">Dar et al., <em>Science</em>, 2016</a>).</dd></div>
-<div><dt>Rend-seq</dt><dd>Rend-seq enriches fragments containing original RNA 5′ or 3′ ends through sparse random fragmentation and short-fragment selection. Peaks in read-end positions and stepwise changes in coverage reveal transcript boundaries at single-nucleotide resolution, while coverage across transcript bodies is preserved (<a href="https://doi.org/10.1016/j.cell.2018.03.007">Lalanne et al., <em>Cell</em>, 2018</a>).</dd></div>
-<div><dt>SEnd-seq</dt><dd>SEnd-seq simultaneously maps the 5′ and 3′ ends of individual RNA molecules at single-nucleotide resolution. Intramolecular cDNA circularization brings the two ends together. Fragments spanning the 5′–3′ junction are enriched and read by paired-end sequencing (<a href="https://doi.org/10.1038/s41564-019-0500-z">Ju et al., <em>Nature Microbiology</em>, 2019</a>).</dd></div>
-<div><dt>Nanopore native RNA-seq</dt><dd>Nanopore native RNA-seq directly reads bacterial RNA molecules from 3′ to 5′ after poly(A) tails are added <em>in vitro</em>. Peaks in the distribution of 3′ read ends identify transcript 3′ ends (<a href="https://doi.org/10.1128/mbio.00524-22">Forquet et al., <em>mBio</em>, 2022</a>).</dd></div>
+<div><dt>Term-seq</dt><dd>Term-seq maps RNA 3′ ends at single-nucleotide resolution by directly ligating 3′ adapters to exposed RNA 3′ ends prior to RNA fragmentation and reverse transcription (<a href="https://doi.org/10.1126/science.aad9822">Dar et al., <em>Science</em>, 2016</a>).</dd></div>
+<div><dt>Rend-seq</dt><dd>Rend-seq enriches fragments containing native RNA 5′ or 3′ ends through sparse random fragmentation and short-fragment selection. Peaks in read-end counts pinpoint transcript boundaries at single-nucleotide resolution. Coverage across transcript bodies is retained, and stepwise changes in coverage provide additional evidence for these boundaries (<a href="https://doi.org/10.1016/j.cell.2018.03.007">Lalanne et al., <em>Cell</em>, 2018</a>).</dd></div>
+<div><dt>SEnd-seq</dt><dd>SEnd-seq simultaneously maps the 5′ and 3′ ends of individual RNA molecules at single-nucleotide resolution. After intramolecular cDNA circularization and fragmentation, fragments spanning the 5′–3′ junction are enriched and sequenced using paired-end reads (<a href="https://doi.org/10.1038/s41564-019-0500-z">Ju et al., <em>Nature Microbiology</em>, 2019</a>).</dd></div>
+<div><dt>Nanopore native RNA-seq</dt><dd>Nanopore native RNA-seq directly sequences native RNA molecules from 3′ to 5′. <a href="https://doi.org/10.1128/mbio.00524-22">Forquet et al. (<em>mBio</em>, 2022)</a> added poly(A) tails to bacterial RNA <em>in vitro</em> before sequencing and identified transcript 3′ ends from local peaks in mapped 3′ read-end counts downstream of stop codons.</dd></div>
 </dl>
 </section>
 <section id="browser-guide">
 <h2>4. Browser guide</h2>
 <figure class="track-anatomy control-guide">
-<figcaption><h3>Browser controls</h3><span>Navigation and track menu · schematic</span><span class="anatomy-scroll-hint">Horizontal scrolling →</span></figcaption>
+<figcaption><h3>Browser controls</h3><span>Track selector and track menu · schematic</span><span class="anatomy-scroll-hint">Horizontal scrolling →</span></figcaption>
 <div class="track-anatomy-scroll" role="region" aria-label="Browser controls; horizontal scrolling on small screens" tabindex="0">
-<svg class="track-anatomy-diagram controls-diagram" viewBox="0 0 880 365" role="img" aria-labelledby="controls-title controls-description" xmlns="http://www.w3.org/2000/svg">
-<title id="controls-title">Browser navigation and enlarged track menu A–F</title>
-<desc id="controls-description">Markers A–F identify the location and zoom controls, track selector, track menu, Share view, Reload and JBrowse. The three-dot track menu is enlarged at right. Each control is explained below.</desc>
-<g class="anatomy-pin" data-control-mark="D" transform="translate(420 30)"><circle r="10"/><text text-anchor="middle" y="4">D</text></g><rect x="440" y="15" width="134" height="30" rx="4" class="anatomy-badge"/><text x="507" y="35" text-anchor="middle">Share view</text>
-<g class="anatomy-pin" data-control-mark="E" transform="translate(592 30)"><circle r="10"/><text text-anchor="middle" y="4">E</text></g><rect x="610" y="15" width="104" height="30" rx="4" class="anatomy-badge"/><text x="662" y="35" text-anchor="middle">Reload</text>
-<g class="anatomy-pin" data-control-mark="F" transform="translate(738 30)"><circle r="10"/><text text-anchor="middle" y="4">F</text></g><rect x="756" y="15" width="104" height="30" rx="4" class="anatomy-badge"/><text x="808" y="35" text-anchor="middle">JBrowse ↗</text>
-<rect x="20" y="82" width="840" height="46" rx="5" class="anatomy-header"/>
-<svg x="29" y="94" width="24" height="24" viewBox="0 0 24 24" class="control-icon" aria-hidden="true"><path d="M21 19v-2H8v2h13m0-6v-2H8v2h13M8 7h13V5H8v2M4 5v2h2V5H4M3 5a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1V5m1 6v2h2v-2H4m-1 0a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1v-2m1 6v2h2v-2H4m-1 0a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1v-2z"/></svg>
-<rect x="70" y="90" width="31" height="30" rx="4" class="anatomy-badge"/><text x="85.5" y="110" text-anchor="middle">←</text><rect x="108" y="90" width="31" height="30" rx="4" class="anatomy-badge"/><text x="123.5" y="110" text-anchor="middle">→</text>
-<rect x="151" y="90" width="393" height="30" rx="4" class="anatomy-badge"/><text x="162" y="110" class="anatomy-coordinate">NC_000964.3:1620000-1620900</text>
-<rect x="558" y="90" width="34" height="30" rx="4" class="anatomy-badge"/><text x="575" y="110" text-anchor="middle">−</text><rect x="600" y="90" width="34" height="30" rx="4" class="anatomy-badge"/><text x="617" y="110" text-anchor="middle">+</text>
-<path d="M656 105H793" class="anatomy-leader"/><circle cx="714" cy="105" r="5" class="control-icon"/>
-<g class="control-icon"><circle cx="826" cy="98" r="2"/><circle cx="826" cy="105" r="2"/><circle cx="826" cy="112" r="2"/></g>
-<g class="anatomy-pin" data-control-mark="A" transform="translate(163 66)"><circle r="10"/><text text-anchor="middle" y="4">A</text></g><text x="182" y="70" class="anatomy-small">Location and zoom</text>
-<g class="anatomy-pin" data-control-mark="B" transform="translate(40 148)"><circle r="10"/><text text-anchor="middle" y="4">B</text></g><path d="M40 137V122" class="anatomy-leader"/><text x="58" y="152" class="anatomy-small">Track selector</text>
-<path d="M328 205L470 184V346L328 225Z" class="control-magnify-beam"/><path d="M328 205L470 184 M328 225L470 346" class="anatomy-leader"/>
-<g data-control-track-source="true"><rect x="20" y="200" width="320" height="32" rx="4" class="anatomy-header"/><text x="32" y="221">Experimental transcript 3′ ends</text><circle cx="315" cy="208" r="2" class="control-icon"/><circle cx="315" cy="215" r="2" class="control-icon"/><circle cx="315" cy="222" r="2" class="control-icon"/><circle cx="315" cy="215" r="13" class="control-magnify-source"/></g>
-<g class="anatomy-pin" data-control-mark="C" transform="translate(315 174)"><circle r="10"/><text text-anchor="middle" y="4">C</text></g><path d="M315 185V201" class="anatomy-leader"/><text x="32" y="262" class="anatomy-small">Track menu · enlarged at right</text>
-<g data-control-menu-detail="true"><rect x="470" y="184" width="350" height="162" rx="4" class="anatomy-badge"/><text x="490" y="216">About track</text><path d="M484 233H806" class="anatomy-rule"/><text x="490" y="265">Feature filters →</text><path d="M484 282H806" class="anatomy-rule"/><text x="490" y="315">Download track data →</text></g>
+<svg class="track-anatomy-diagram controls-diagram" viewBox="0 0 880 303" role="img" aria-labelledby="controls-title controls-description" xmlns="http://www.w3.org/2000/svg">
+<title id="controls-title">Track selector and enlarged track menu A–B</title>
+<desc id="controls-description">Markers A and B identify the track selector and track menu. The three-dot track menu is enlarged at right. Each control is explained below.</desc>
+<rect x="20" y="20" width="840" height="46" rx="5" class="anatomy-header"/>
+<svg x="29" y="32" width="24" height="24" viewBox="0 0 24 24" class="control-icon" aria-hidden="true"><path d="M21 19v-2H8v2h13m0-6v-2H8v2h13M8 7h13V5H8v2M4 5v2h2V5H4M3 5a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1V5m1 6v2h2v-2H4m-1 0a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1v-2m1 6v2h2v-2H4m-1 0a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1v-2z"/></svg>
+<rect x="70" y="28" width="31" height="30" rx="4" class="anatomy-badge"/><text x="85.5" y="48" text-anchor="middle">←</text><rect x="108" y="28" width="31" height="30" rx="4" class="anatomy-badge"/><text x="123.5" y="48" text-anchor="middle">→</text>
+<rect x="151" y="28" width="393" height="30" rx="4" class="anatomy-badge"/><text x="162" y="48" class="anatomy-coordinate">NC_000964.3:1620000-1620900</text>
+<rect x="558" y="28" width="34" height="30" rx="4" class="anatomy-badge"/><text x="575" y="48" text-anchor="middle">−</text><rect x="600" y="28" width="34" height="30" rx="4" class="anatomy-badge"/><text x="617" y="48" text-anchor="middle">+</text>
+<path d="M656 43H793" class="anatomy-leader"/><circle cx="714" cy="43" r="5" class="control-icon"/>
+<g class="control-icon"><circle cx="826" cy="36" r="2"/><circle cx="826" cy="43" r="2"/><circle cx="826" cy="50" r="2"/></g>
+<g class="anatomy-pin" data-control-mark="A" transform="translate(40 86)"><circle r="10"/><text text-anchor="middle" y="4">A</text></g><path d="M40 75V60" class="anatomy-leader"/><text x="58" y="90" class="anatomy-small">Track selector</text>
+<path d="M328 143L470 122V284L328 163Z" class="control-magnify-beam"/><path d="M328 143L470 122 M328 163L470 284" class="anatomy-leader"/>
+<g data-control-track-source="true"><rect x="20" y="138" width="320" height="32" rx="4" class="anatomy-header"/><text x="32" y="159">Experimental transcript 3′ ends</text><circle cx="315" cy="146" r="2" class="control-icon"/><circle cx="315" cy="153" r="2" class="control-icon"/><circle cx="315" cy="160" r="2" class="control-icon"/><circle cx="315" cy="153" r="13" class="control-magnify-source"/></g>
+<g class="anatomy-pin" data-control-mark="B" transform="translate(315 112)"><circle r="10"/><text text-anchor="middle" y="4">B</text></g><path d="M315 123V139" class="anatomy-leader"/><text x="32" y="200" class="anatomy-small">Track menu · enlarged at right</text>
+<g data-control-menu-detail="true"><rect x="470" y="122" width="350" height="162" rx="4" class="anatomy-badge"/><text x="490" y="154">About track</text><path d="M484 171H806" class="anatomy-rule"/><text x="490" y="203">Feature filters →</text><path d="M484 220H806" class="anatomy-rule"/><text x="490" y="253">Download track data →</text></g>
 </svg></div></figure>
-<div class="notes-table-scroll" role="region" aria-label="Browser control explanations; horizontal scrolling on small screens" tabindex="0">
+<div class="notes-table-scroll" role="region" aria-label="Browser control explanations" tabindex="0">
 <table class="notes-table notes-concept-table control-explanations"><caption>Browser control guide</caption><thead><tr><th scope="col">Control</th><th scope="col">Use and scope</th></tr></thead><tbody>
-<tr data-control="A"><th scope="row"><span class="concept-number">A</span>Location and zoom</th><td>Enter a contig and range. Use the arrows to move and + or − to zoom.</td></tr>
-<tr data-control="B"><th scope="row"><span class="concept-number">B</span>Track selector</th><td>Select Open track selector to add tracks. Click × to hide a track.</td></tr>
-<tr data-control="C"><th scope="row"><span class="concept-number">C</span>Track menu</th><td>Click ⋮ for track details, filters and downloads.</td></tr>
-<tr data-control="D"><th scope="row"><span class="concept-number">D</span>Share view</th><td>Copy a link to the current region and public tracks.</td></tr>
-<tr data-control="E"><th scope="row"><span class="concept-number">E</span>Reload</th><td>Reload the browser or restore the shared view.</td></tr>
-<tr data-control="F"><th scope="row"><span class="concept-number">F</span>JBrowse</th><td>Open the browser in a new tab.</td></tr>
+<tr data-control="A"><th scope="row"><span class="concept-number">A</span>Track selector</th><td>Open the track selector to add tracks. Click × on a track header to hide it.</td></tr>
+<tr data-control="B"><th scope="row"><span class="concept-number">B</span>Track menu (⋮)</th><td>View track details (About track), filter by strand or primary status (Feature filters), or download track data.</td></tr>
 </tbody></table></div>
 <figure class="track-anatomy">
 <figcaption><h3>Browser track anatomy</h3><span>Illustrative genomic region · track labels shown</span><span class="anatomy-scroll-hint">Horizontal scrolling →</span></figcaption>
 <div class="track-anatomy-scroll" role="region" aria-label="Browser track anatomy; horizontal scrolling on small screens" tabindex="0">
-<svg class="track-anatomy-diagram" viewBox="0 0 880 760" role="img" aria-labelledby="anatomy-title anatomy-description" xmlns="http://www.w3.org/2000/svg">
+<svg class="track-anatomy-diagram" viewBox="0 24 880 776" role="img" aria-labelledby="anatomy-title anatomy-description" xmlns="http://www.w3.org/2000/svg">
 <title id="anatomy-title">BTED genome browser tracks</title>
-<desc id="anatomy-description">Illustrative overview of six BTED track types: sequence, genes, experimental ends, signals, putative terminators and predictions. The experimental track header contains Track counts counts and the track menu. Shading marks positions 1,051–1,178 downstream of the same-strand CDS ending at 1,050. Flags mark reported single-nucleotide transcript 3′ ends; arrows mark strand-oriented 3′ boundaries of genomic regions. Labels 1–9 are explained below.</desc>
-<text x="20" y="25" class="anatomy-overline">COORDINATES · 1-BASED</text>
+<desc id="anatomy-description">The six tracks show the reference sequence, genes, experimental transcript 3′ ends, sequencing signals, putative terminators and predicted terminators. Shading marks 1–128 nt downstream of each CDS on the same strand. The plus strand has one primary and one non-primary 3′ end. The minus strand has one primary 3′ end. Arrowheads mark the 3′ ends of terminators. Labels 1–4 are explained below.</desc>
 <path class="anatomy-rule" d="M40 61H840 M40 57V66 M200 57V66 M360 57V66 M520 57V66 M680 57V66 M840 57V66"/>
 <g class="anatomy-coordinate" text-anchor="middle"><text x="40" y="49">1,000</text><text x="200" y="49">1,050</text><text x="360" y="49">1,100</text><text x="520" y="49">1,150</text><text x="680" y="49">1,200</text><text x="840" y="49">1,250</text></g>
 <g class="anatomy-track-header" data-track-kind="sequence"><rect x="20" y="80" width="840" height="28" rx="4" class="anatomy-header"/><text x="32" y="99">Reference sequence</text></g>
 <path d="M40 122H840" class="anatomy-rule"/>
 <rect x="192" y="116" width="25" height="12" class="control-magnify-source"/>
 <path d="M192 128L360 145 M217 128L840 145" class="anatomy-leader"/>
-<g class="anatomy-pin" data-callout="1" transform="translate(65 122)"><circle r="10"/><text text-anchor="middle" y="4">1</text></g>
-<text x="40" y="171" class="anatomy-small">Base-level detail</text>
 <g data-sequence-inset="true"><rect x="360" y="145" width="480" height="49" rx="4" class="anatomy-badge"/><text x="376" y="164" class="anatomy-coordinate">5′  A C G T T G C A A C G T  3′</text><text x="376" y="184" class="anatomy-coordinate">3′  T G C A A C G T T G C A  5′</text></g>
 <g transform="translate(0 120)" data-track-stack="true">
-<rect x="201.6" y="111" width="409.6" height="218" class="anatomy-zone" data-cds-end="1050" data-zone-start="1051" data-zone-end="1178"/>
-<g class="anatomy-track-header" data-track-kind="annotation"><rect x="20" y="80" width="840" height="28" rx="4" class="anatomy-header"/><text x="32" y="99">Gene annotation</text></g>
-<path d="M90 140H190L200 147 190 154H90Z" class="anatomy-plus"/><text x="93" y="172" class="anatomy-small">CDS (+)</text>
-<path d="M76 147H88" class="anatomy-leader"/><g class="anatomy-pin" data-callout="2" transform="translate(65 147)"><circle r="10"/><text text-anchor="middle" y="4">2</text></g>
-<g class="anatomy-pin" data-callout="3" transform="translate(224 128)"><circle r="10"/><text text-anchor="middle" y="4">3</text></g><text x="242" y="132" class="anatomy-small">Primary zone · 1–128 nt downstream</text>
-<g class="anatomy-track-header" data-track-kind="endpoint">
-<rect x="20" y="186" width="840" height="32" rx="4" class="anatomy-header"/>
-<text x="32" y="207">Experimental transcript 3′ ends</text>
-<rect x="344" y="191" width="386" height="22" rx="4" class="anatomy-badge"/><text x="537" y="207" text-anchor="middle" class="anatomy-coordinate">Primary — · Total —</text>
-<g class="anatomy-pin" data-callout="5" transform="translate(320 202)"><circle r="10"/><text text-anchor="middle" y="4">5</text></g><g data-track-menu-icon="true" class="control-icon"><circle cx="815" cy="195" r="2"/><circle cx="815" cy="202" r="2"/><circle cx="815" cy="209" r="2"/></g><path d="M837 198L845 206 M845 198L837 206" class="anatomy-leader"/><g class="anatomy-pin" data-callout="6" transform="translate(785 202)"><circle r="10"/><text text-anchor="middle" y="4">6</text></g>
+<g class="anatomy-track-header" data-track-kind="annotation">
+<rect x="20" y="80" width="840" height="28" rx="4" class="anatomy-header"/>
+<text x="32" y="99">Gene annotation</text>
 </g>
-<path d="M360 256H366L364 259 366 262H360Z" class="anatomy-plus"/><path style="fill:none;stroke:var(--strand-plus)" d="M712 256H718L716 259 718 262H712Z" class="anatomy-plus"/>
-<path d="M360 256V268 M712 256V268 M763.2 302V314" class="anatomy-pole"/>
-<path d="M763.2 302H757.2L759.2 305 757.2 308H763.2Z" class="anatomy-minus"/>
-<path d="M383 263H368" class="anatomy-leader"/><g class="anatomy-pin" data-callout="4" transform="translate(394 263)"><circle r="10"/><text text-anchor="middle" y="4">4</text></g>
-<text x="360" y="293" text-anchor="middle" class="anatomy-small">Primary</text><text x="712" y="240" text-anchor="middle" class="anatomy-small">Non-primary</text><text x="806" y="314" text-anchor="middle" class="anatomy-small">− strand</text>
-<g class="anatomy-track-header" data-track-kind="signal"><rect x="20" y="344" width="840" height="28" rx="4" class="anatomy-header"/><text x="32" y="363">Sequencing signals (BigWig)</text><g class="anatomy-pin" data-callout="7" transform="translate(292 358)"><circle r="10"/><text text-anchor="middle" y="4">7</text></g></g>
+<path d="M90 120H188L200 130 188 140H90Z" class="anatomy-plus"/>
+<text x="140" y="134" class="anatomy-small" text-anchor="middle" style="fill:white">CDS (+)</text>
+<path d="M840 120H820L808 130 820 140H840Z" class="anatomy-minus"/>
+<text x="797" y="135" text-anchor="end" color="var(--strand-minus)">CDS (−)</text>
+<g class="anatomy-track-header" data-track-kind="endpoint">
+<rect x="20" y="152" width="840" height="32" rx="4" class="anatomy-header"/>
+<text x="32" y="173">Experimental transcript 3′ ends</text>
+<rect x="259" y="157" width="58" height="22" rx="4" class="anatomy-badge"/><text x="288" y="173" text-anchor="middle" font-size="12" font-weight="600">Total 3</text>
+<g class="anatomy-pin" data-callout="2" transform="translate(335 168)"><circle r="10"/><text text-anchor="middle" y="4">2</text></g>
+<g data-track-menu-icon="true" class="control-icon"><circle cx="815" cy="161" r="2"/><circle cx="815" cy="168" r="2"/><circle cx="815" cy="175" r="2"/></g>
+<path d="M837 164L845 172 M845 164L837 172" class="anatomy-leader"/>
+</g>
+<path d="M112 238H840 M112 330H840" class="anatomy-rule"/>
+<g data-strand="+" color="var(--strand-plus)">
+<rect x="201.6" y="196" width="409.6" height="80" class="anatomy-zone" data-cds-end="1050" data-zone-start="1051" data-zone-end="1178"/>
+<path class="anatomy-limit" d="M200 141V151 M200 185V276 M611.2 196V276"/>
+<text x="36" y="242" font-weight="600">+ strand</text>
+<path d="M218 213H320 M492 213H595L588 209 M595 213L588 217" fill="none" stroke="currentColor"/>
+<text x="406.4" y="217" text-anchor="middle" class="anatomy-small">1–128 nt downstream</text>
+<path class="anatomy-flag" fill="currentColor" d="M360 245V226H374L370 231 374 236H360Z"/>
+<path class="anatomy-flag" d="M712 245V226H726L722 231 726 236H712Z" fill="none"/>
+</g>
+<path d="M339 233H355" class="anatomy-leader"/>
+<g class="anatomy-pin" data-callout="1" transform="translate(328 233)"><circle r="10"/><text text-anchor="middle" y="4">1</text></g>
+<text x="360" y="265" text-anchor="middle" font-weight="600">Primary</text>
+<text x="712" y="265" text-anchor="middle" font-weight="600">Non-primary</text>
+<g data-strand="-" color="var(--strand-minus)">
+<rect x="396.8" y="288" width="409.6" height="80" class="anatomy-zone" data-cds-end="1240" data-zone-start="1112" data-zone-end="1239"/>
+<path class="anatomy-limit" d="M808 141V151 M808 185V368 M396.8 288V368"/>
+<text x="36" y="334" font-weight="600">− strand</text>
+<path d="M790 305H688 M515 305H413L420 301 M413 305L420 309" fill="none" stroke="currentColor"/>
+<text x="601.6" y="309" text-anchor="middle" class="anatomy-small">1–128 nt downstream</text>
+<path class="anatomy-flag" fill="currentColor" d="M763.2 337V318H749.2L753.2 323 749.2 328H763.2Z"/>
+</g>
+<text x="763.2" y="357" text-anchor="middle" font-weight="600">Primary</text>
+</g>
+<g transform="translate(0 160)">
+<g class="anatomy-track-header" data-track-kind="signal"><rect x="20" y="344" width="840" height="28" rx="4" class="anatomy-header"/><text x="32" y="363">Sequencing signals (BigWig)</text><g class="anatomy-pin" data-callout="3" transform="translate(292 358)"><circle r="10"/><text text-anchor="middle" y="4">3</text></g></g>
 <path class="anatomy-signal-background-plus" d="M40 380H840V414H40Z"/><path class="anatomy-signal-background-minus" d="M40 414H840V442H40Z"/>
 <text x="40" y="394" class="anatomy-small">Visible-window scale</text>
 <path class="anatomy-plus" d="M300 414V411H320V406H340V399H352V388H356V378H364V393H372V405H392V410H412V414Z"/>
 <path class="anatomy-plus" data-signal-position="1210" d="M670 414V411H686V405H700V394H708V384H716V398H728V407H748V414Z"/>
 <path class="anatomy-minus" d="M731 415V419H748V424H759V438H767V426H778V420H801V415Z"/>
-<path class="anatomy-axis" d="M40 414.5H840"/><path class="anatomy-alignment" d="M360 298V333 M360 375V378 M712 270V333 M712 375V384 M763.2 316V333 M763.2 375V414"/>
+<path class="anatomy-axis" d="M40 414.5H840"/><path class="anatomy-alignment" d="M360 232V337 M360 375V378 M712 232V337 M712 375V384 M763.2 329V337 M763.2 375V414"/>
 <g class="anatomy-track-header" data-track-kind="putative"><rect x="20" y="460" width="840" height="28" rx="4" class="anatomy-header"/><text x="32" y="479">Putative terminators</text></g>
-<path d="M267.2 516.5H392V519.5H267.2Z M392 514L398 518 392 522Z" class="anatomy-plus"/><path d="M413 518H400" class="anatomy-leader"/><g class="anatomy-pin" data-callout="8" transform="translate(425 518)"><circle r="10"/><text text-anchor="middle" y="4">8</text></g><text x="445" y="522" class="anatomy-small">Region 3′ boundary</text>
+<path d="M267.2 516.5H392V519.5H267.2Z M392 514L398 518 392 522Z" class="anatomy-plus"/><path d="M408 518H400" class="anatomy-leader"/><text x="412" y="522" class="anatomy-small">Putative terminator region</text>
 <g class="anatomy-track-header" data-track-kind="prediction"><rect x="20" y="552" width="840" height="28" rx="4" class="anatomy-header"/><text x="32" y="571">Predicted terminators</text></g>
-<path d="M286.4 608.5H360V611.5H286.4Z M360 606L366 610 360 614Z" class="anatomy-plus"/><path d="M379 610H368" class="anatomy-leader"/><g class="anatomy-pin" data-callout="9" transform="translate(391 610)"><circle r="10"/><text text-anchor="middle" y="4">9</text></g><text x="411" y="614" class="anatomy-small">Region 3′ boundary</text>
+<path d="M286.4 608.5H360V611.5H286.4Z M360 606L366 610 360 614Z" class="anatomy-plus"/><path d="M376 610H368" class="anatomy-leader"/><text x="380" y="614" class="anatomy-small">Predicted terminator region</text>
+<path d="M585 518H615V610H585 M615 564H631" class="anatomy-leader"/><g class="anatomy-pin" data-callout="4" transform="translate(642 564)"><circle r="10"/><text text-anchor="middle" y="4">4</text></g>
 </g>
 </svg></div>
-<div class="anatomy-key" aria-label="Diagram legend"><span><i class="anatomy-key-plus" aria-hidden="true"></i>+ strand</span><span><i class="anatomy-key-minus" aria-hidden="true"></i>− strand</span><span><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M6 3H12L10 6 12 9H6Z" fill="currentColor"/><path d="M6 3V15" stroke="currentColor"/></svg>Single-nt 3′ end</span><span><svg viewBox="0 0 38 18" aria-hidden="true"><path d="M2 7.5H29V10.5H2Z M29 5L35 9 29 13Z" fill="currentColor"/></svg>Region + 3′ boundary</span></div>
+<div class="anatomy-key" aria-label="Diagram legend"><span><i class="anatomy-key-plus" aria-hidden="true"></i>+ strand</span><span><i class="anatomy-key-minus" aria-hidden="true"></i>− strand</span><span><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M6 3H12L10 6 12 9H6Z" fill="currentColor"/><path d="M6 3V15" stroke="currentColor"/></svg>Transcript 3′ end</span><span><svg viewBox="0 0 38 18" aria-hidden="true"><path d="M2 7.5H29V10.5H2Z M29 5L35 9 29 13Z" fill="currentColor"/></svg>Terminator region</span></div>
 </figure>
-<div class="notes-table-scroll" role="region" aria-label="Track descriptions; horizontal scrolling on small screens" tabindex="0">
+<div class="notes-table-scroll" role="region" aria-label="Track descriptions" tabindex="0">
 <table class="notes-table notes-concept-table"><caption>Track descriptions</caption><thead><tr><th scope="col">Concept</th><th scope="col">Explanation</th></tr></thead><tbody>
-<tr data-concept="1"><th scope="row"><span class="concept-number">1</span>Reference sequence</th><td>Bases on both strands are shown when zoomed in.</td></tr>
-<tr data-concept="2"><th scope="row"><span class="concept-number">2</span>Gene annotation</th><td>Gene annotations display coding sequences (CDSs) with strand orientation.</td></tr>
-<tr data-concept="3"><th scope="row"><span class="concept-number">3</span>Primary termination sites</th><td><a href="https://doi.org/10.1186/s40168-026-02454-1">Jin et al. (<em>Microbiome</em>, 2026)</a> found that the distribution of distances between transcript 3′ ends and their nearest upstream stop codons peaked at approximately 50 nt. Based on this distribution, the authors defined primary termination sites as transcript 3′ ends located within 128 nt downstream of a coding sequence (CDS).<br><br>BTED classifies experimental transcript 3′ ends 1–128 nt downstream of a CDS on the same strand as primary termination sites. For predicted terminators, the distance is measured to the strand-specific 3′ boundary of each predicted region.<br><br>All sites are shown by default. To hide non-primary sites, open Feature filters and clear Show non-primary sites or Show non-primary predictions.</td></tr>
-<tr data-concept="4"><th scope="row"><span class="concept-number">4</span>Experimental transcript 3′ ends</th><td>Green and red flags mark transcript 3′ ends on the forward and reverse strands, respectively. Click a flag to view site details.</td></tr>
-<tr data-concept="5"><th scope="row"><span class="concept-number">5</span>Track counts</th><td>Counts cover both strands of the current contig, including hidden sites. Filled markers indicate primary sites, outlines indicate non-primary sites, and a center dot marks unclassified sites.</td></tr>
-<tr data-concept="6"><th scope="row"><span class="concept-number">6</span>Track menu → About track</th><td>Track total shows the number of 3′ ends across all contigs in the track.</td></tr>
-<tr data-concept="7"><th scope="row"><span class="concept-number">7</span>Sequencing signals</th><td>Strand-specific sequencing signals are displayed for each sample or condition. Hover over a position to view the signal value.</td></tr>
-<tr data-concept="8"><th scope="row"><span class="concept-number">8</span>Putative terminators</th><td>Arrows mark the 3′ boundaries of putative terminator regions.</td></tr>
-<tr data-concept="9"><th scope="row"><span class="concept-number">9</span>Predicted terminators</th><td>Arrows mark the 3′ boundaries of BATTER predictions. Totals include non-primary predictions, even when hidden.</td></tr>
+<tr data-concept="1"><th scope="row"><span class="concept-number">1</span>Primary 3′ ends</th><td>Transcript 3′ ends and predicted terminators whose 3′ boundary lies 1–128 nt downstream of a coding sequence (CDS) on the same strand are classified as primary (filled symbols); all others are classified as non-primary (hollow symbols). Bacterial transcript 3′ ends cluster shortly downstream of CDSs, and this cutoff is expected to capture most primary termination events (<a href="https://doi.org/10.1186/s40168-026-02454-1">Jin et al., <em>Microbiome</em>, 2026</a>).</td></tr>
+<tr data-concept="2"><th scope="row"><span class="concept-number">2</span>Track counts</th><td>Total on the track header shows the count across both strands of the current contig. Track total in Track menu (⋮) → About track shows the count across all contigs in the track.</td></tr>
+<tr data-concept="3"><th scope="row"><span class="concept-number">3</span>Sequencing signals</th><td>Strand-specific BigWig signals per sample or condition, scaled to the visible window. Hover over a position to view the value.</td></tr>
+<tr data-concept="4"><th scope="row"><span class="concept-number">4</span>Terminator regions</th><td>Putative and predicted terminators are shown as directed intervals, with the arrowhead at the 3′ end.</td></tr>
 </tbody></table></div>
 </section>
 <section id="examples">
@@ -129,22 +139,21 @@
 <section id="downloads">
 <h2>6. Downloads</h2>
 <h3 class="notes-subsection">Website downloads</h3>
-<p>Download individual files from genome pages or select Download track data from the track menu (⋮).</p>
+<p>Genome pages provide Download ZIP for all files (and Metadata (TSV) for Experimental). Individual files are available via the track menu (⋮) → Download track data (Visible region or Full file where supported).</p>
 <div id="bulk-download">
 <h3 class="notes-subsection">Bulk downloads</h3>
 <p><a href="assets/experimental-metadata.tsv" download>Experimental datasets (TSV)</a></p>
 <p><a href="assets/experimental-publications.tsv" download>Publications (TSV)</a></p>
-<p><a href="https://huggingface.co/datasets/liurulong/terminator" target="_blank" rel="noopener noreferrer">Full dataset on Hugging Face</a></p>
+<p><a href="https://huggingface.co/datasets/liurulong/BTED" target="_blank" rel="noopener noreferrer">Full dataset on Hugging Face</a></p>
 </div>
 <h3 class="notes-subsection">File formats</h3>
 <table class="notes-table notes-download-table"><thead><tr><th scope="col">Format</th><th scope="col">Description</th></tr></thead><tbody>
-<tr><th scope="row">GFF3</th><td>Transcript 3′ ends, putative and predicted terminator regions, and genome annotations.</td></tr>
-<tr><th scope="row">BED</th><td>Transcript 3′ ends and predicted terminator regions.</td></tr>
+<tr><th scope="row">GFF3</th><td>Transcript 3′ ends, putative and predicted terminators, and genome annotations.</td></tr>
+<tr><th scope="row">BED</th><td>Transcript 3′ ends and predicted terminators.</td></tr>
 <tr><th scope="row">FASTA</th><td>Reference genome sequences.</td></tr>
 <tr><th scope="row">BigWig</th><td>Strand-specific sequencing signals for individual samples or experimental conditions.</td></tr>
 <tr><th scope="row">TSV</th><td>Study information, sequencing methods and reference genome metadata.</td></tr>
 </tbody></table>
-<p>GFF3 uses 1-based, inclusive coordinates, whereas BED uses 0-based, half-open coordinates.</p>
 </section>
 <section id="citation">
 <h2>7. Citation</h2>

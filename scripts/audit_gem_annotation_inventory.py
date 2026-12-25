@@ -32,7 +32,7 @@ def audit(root):
     pending = sorted(set(paths) - checked)
 
     def fetch(batch):
-        return batch, HfApi().get_paths_info('liurulong/terminator', batch, repo_type='dataset', revision=revision)
+        return batch, HfApi().get_paths_info('liurulong/BTED', batch, repo_type='dataset', revision=revision)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         tasks = [pool.submit(fetch, pending[i:i+500]) for i in range(0, len(pending), 500)]

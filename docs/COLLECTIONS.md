@@ -12,9 +12,8 @@ page selector to navigate. The table expands vertically; horizontal scrolling
 keeps every column accessible on narrow screens. The API also retains its
 existing 3-, 25- and experimental-only 100-row page sizes.
 
-Experimental detail pages show NCBI as the default classification and GTDB as
-the supplementary classification. Display labels omit the GTDB release and GEM
-supplement; recorded taxonomy versions and source metadata remain available.
+Experimental detail pages show only NCBI Taxonomy and link to the TaxID.
+Supplementary records remain available through the taxonomy API.
 
 In **Experimental 3′ ends**, the **Sequencing technology** column shows the
 distinct endpoint assays from each genome's published sources. A genome can have
@@ -36,18 +35,28 @@ dependencies, including the audit-only reference registry described below.
 
 | Collection | Scientific input | Classification |
 |---|---|---|
-| GTDB predictions | 182,571,570 BATTER-supported intervals across 62,291 assemblies; fixed per-file revisions | GTDB R207.0 (2022) |
-| Experimental 3′ ends | Study-reported endpoints, registered signals and existing model predictions | NCBI Taxonomy verified by exact assembly version and TaxID; GTDB R207.0 supplementary |
+| GTDB | 182,571,570 BATTER-supported intervals across 62,291 assemblies; fixed per-file revisions | NCBI Taxonomy by exact assembly version and TaxID |
+| Experimental transcript 3′ ends | Study-reported endpoints, registered signals and existing model predictions | NCBI Taxonomy verified by exact assembly version and TaxID |
 | GEM | BATTER predictions and putative terminators from multiple genome sources | GTDB R89 (GEM) |
 
-The active GTDB directory is `202612050000000000000001`, using physical storage
+The active GTDB directory is `202612230000000000000001`, using physical storage
 `19d287cdc5dab25026d996be`. All 62,291 input assemblies are published. Scientific
 files use independently registered reference, annotation and prediction revisions.
 For seven exact assembly matches, the active GTDB summary's `gtdb_prediction_sets` pins the Experimental BATTER run, revision, sequence-verified contig aliases and uncovered contigs. The GTDB reference and annotation pins remain independent. Downloads use the original prediction contig IDs; the browser maps aliases to GTDB coordinates before CDS classification. GCF_003932715.1 covers NZ_CP020700.1 only.
 Other GTDB BATTER-supported records include joint `RNIE,batter` calls; RNIE-only calls are excluded.
-The 1,860 recovered assemblies now have complete seven-rank GTDB R207
-classifications, matched by exact assembly version. All 62,291 GTDB directory
-entries have a recorded phylum; see the [taxonomy correction](../database/changes/2026-12-05-gtdb-taxonomy/README.md).
+The GTDB collection retains its R207 assembly set. Each versioned accession was
+matched to the [NCBI GenBank or RefSeq assembly summaries](https://ftp.ncbi.nlm.nih.gov/genomes/ASSEMBLY_REPORTS/)
+of 23 December 2026, including historical versions. Ranks follow the NCBI
+taxonomy dump of 22 December 2026 (UTC). The directory contains 170 named
+phyla. The 1,798 assemblies without a phylum contribute to totals, not to the
+number of phyla. The homepage groups them under **Unassigned**.
+
+GEM gene files are stored in `v0.5.0/genomes/batter-<batch>/<genome>/annotations/`.
+Use the detail API's `browser_files` URLs: a genome has either `genes.gff3.gz`
+with its `.tbi` index, plain `genes.gff3`, or no registered annotation.
+The Worker pins both formats to the [gene file revision](releases/current.md#registered-files)
+independently of the reference. Partial coverage is recorded in the annotation metadata.
+An `experimental/` subdirectory, where present, holds separate Experimental files.
 
 ## Runtime and build
 
@@ -74,8 +83,7 @@ represented by alphabetic suffixes; these suffixes are not removed for coloring.
 - `/api/collections/gem/{id}` and `/config`: original D1 metadata and computational
   tracks only, without experimental overlays.
 - `/api/collections/experimental/{id}/config`: registered reference, endpoint,
-  signal and prediction tracks. Study cards and ZIP continue using the existing
-  live D1 APIs; predictions have separate download links.
+  signal and prediction tracks. The Downloads panel offers the study ZIP and metadata TSV. Use the track menu for individual files, including predictions.
 
 ## Homepage statistics snapshot
 
@@ -123,9 +131,8 @@ values open a 20-bin histogram with assembly counts and a median marker;
 experimental lengths remain plain values. Length bins use base pairs in the
 snapshot and Mb on the plot. Length summaries
 include only positive recorded lengths; total length is the sum across assembly
-records, including homologous sequence in different assemblies. The homepage's
-Putative terminators metric is the GEM collection's 2,538,172 OTU and Rfam spans;
-context windows are excluded. Experimental source-record and deduplicated
+records, including homologous sequence in different assemblies. The homepage shows experimental records and the two prediction totals.
+Putative terminators remain in GEM; their count excludes context windows. Experimental source-record and deduplicated
 coordinate counts remain separate. GEM labels identify collection membership,
 not the original database of every genome.
 
@@ -164,7 +171,7 @@ No runtime metadata lookup falls back to a TSV or remote HF metadata JSON.
 
 `bted_taxonomy_records` separates classification from organism identity, gene annotation
 and coordinate files. Its key is `(version, genome_id, system, taxonomy_version)`;
-`version` refers to the collection's immutable directory release. Collections never
+`version` refers to the physical directory identified by the active release. Collections never
 share or merge a genome row. `bted_collections.taxonomy_system` and
 `taxonomy_version` select the default classification. The indexed directory's six
 rank columns are a projection of that default, not an independently edited lineage.
@@ -173,7 +180,7 @@ Changing defaults requires a new directory release and refreshed summaries/searc
 Systems are `ncbi`, `gtdb` and `gem_original`. NCBI records have TaxID, retrieval
 timestamp, exact matched assembly, official assembly/Taxonomy links and evidence.
 Their taxonomy version is empty: a retrieval date is not a release number.
-GTDB records name `R207.0`; GEM-supplied OTU classification is based on the GTDB R89 framework, identified by direct taxonomy-table comparison (see [metadata methods](GENOME_METADATA.md#computational-references)). Existing
+Supplementary GTDB records for experimental assemblies use `R207.0`; GEM-supplied OTU classification is based on the GTDB R89 framework, identified by direct taxonomy-table comparison (see [metadata methods](GENOME_METADATA.md#computational-references)). Existing
 `gem_original` records retain their empty version key for compatibility; the
 collection and classification labels identify R89. `verified` identifies a checked exact match;
 `retained` preserves a published mapping without asserting fresh classification;
@@ -184,9 +191,9 @@ Missing ranks are never filled from another system or a newer/paired assembly.
 `/api/collections/{collection}/{genome}/taxonomy` returns the selected default,
 all classifications and their evidence from D1. Experimental page metadata uses
 the explicit experimental collection release, not the latest unrelated directory.
-The Experimental detail page shows NCBI by default and GTDB as a supplement.
-Retain historical classifications for provenance without filling missing ranks
-from another system. Use the [current release](releases/current.md) for public coverage.
+The Experimental detail page displays only the NCBI record.
+The GTDB collection has one NCBI classification per assembly. Missing ranks
+remain empty in D1 and exports. NCBI detail panels display **Not assigned**. Use the [current release](releases/current.md) for public coverage.
 
 `prepare_collections_d1.py` and `prepare_taxonomy_d1.py` retain fixed historical
 migration preconditions. Prepare a bounded current correction under the

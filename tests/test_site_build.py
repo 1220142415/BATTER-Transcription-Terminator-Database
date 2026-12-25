@@ -160,6 +160,10 @@ class V04SiteBuildTests(unittest.TestCase):
                            '../assets/experimental-assemblies.js',
                            '../assets/study-metadata.js', '../assets/genome-page.js'):
                 self.assertIn(marker, extension)
+            self.assertIn('data-study-metadata download="metadata.tsv"', extension)
+            self.assertIn('hidden data-study-package-files', extension)
+            self.assertNotIn('data-study-download-list', extension)
+            self.assertNotIn('data-experimental-predictions', extension)
             self.assertNotIn('data-related-assemblies', extension)
             self.assertNotIn('data-reference-status', extension)
             self.assertNotIn('method-badge', extension)
@@ -180,6 +184,13 @@ class V04SiteBuildTests(unittest.TestCase):
             self.assertNotIn('exact versioned reference assembly used in each original study', experimental_index)
             self.assertNotIn('without cross-version liftover', experimental_index)
             self.assertIn('assets/experimental-assemblies.js', experimental_index)
+            for key in ('gem', 'gtdb'):
+                detail = (site / key / 'genome.html').read_text(encoding='utf-8')
+                self.assertEqual(detail.count('data-download-genome-package'), 1)
+                self.assertIn('hidden data-genome-package-files', detail)
+                self.assertIn('../assets/study-download.js', detail)
+                self.assertNotIn('data-batter-downloads', detail)
+                self.assertNotIn('data-study-metadata', detail)
             gem_index = (site / 'gem.html').read_text(encoding='utf-8')
             gtdb_index = (site / 'gtdb.html').read_text(encoding='utf-8')
             for key, content in (("experimental", experimental_index), ("gem", gem_index), ("gtdb", gtdb_index)):
@@ -218,7 +229,7 @@ class V04SiteBuildTests(unittest.TestCase):
             self.assertNotIn('collection-cards', home)
             self.assertNotIn('Browse by phylum', home)
             self.assertEqual(home.count('id="collections"'), 1)
-            self.assertIn("Experimental bacterial transcript 3′-end records, genome-scale predictions and putative terminators", home)
+            self.assertIn("Experimental bacterial transcript 3′ ends and genome-scale predictions of transcription terminators", home)
             self.assertNotIn("Sources and methods", home)
             self.assertNotIn("Training regions", home)
             self.assertNotIn('termination-motif.svg', home)
@@ -230,7 +241,12 @@ class V04SiteBuildTests(unittest.TestCase):
             self.assertEqual(re.findall(r'data-phylum-tab="([^"]+)"', home), ['experimental', 'gtdb', 'gem'])
             self.assertIn('data-phylum-tab="experimental" aria-selected="true"', home)
             self.assertIn('data-phylum-summary', home)
-            self.assertIn('data-home-total="augmentation"', home)
+            self.assertIn('id="phylum-filter"', home)
+            self.assertNotIn('phylum-sort', home)
+            self.assertEqual(re.findall(r'data-sort="([^"]+)"', home), ['phylum', 'genomes', 'metric', 'length'])
+            self.assertIn('aria-sort="descending"><button type="button" data-sort="genomes"', home)
+            self.assertEqual(home.count('data-home-total='), 3)
+            self.assertNotIn('putative terminators', home.lower())
             self.assertIn('Experimental transcript 3′-end records', home)
             self.assertIn('Download guide', home)
             self.assertIn('Median · Mb', home)
@@ -256,10 +272,11 @@ class V04SiteBuildTests(unittest.TestCase):
                 self.assertIn('data-clear-empty', directory)
                 skeleton = re.search(r'<tbody data-genome-skeleton.*?</tbody>', directory).group(0)
                 self.assertEqual(skeleton.count('<tr>'), 10)
-                columns = {'experimental': 8, 'gtdb': 6, 'gem': 6}[collection]
+                columns = {'experimental': 7, 'gtdb': 6, 'gem': 6}[collection]
                 self.assertEqual(skeleton.count('<td>'), 10 * columns)
-                self.assertEqual('data-sort="organism"' in directory, collection == 'experimental')
+                self.assertNotIn('data-sort="organism"', directory)
                 header = re.search(r'<thead>.*?</thead>', directory, re.S).group(0)
+                self.assertNotIn('Organism', header)
                 self.assertEqual(len(re.findall(r'<th\b', header)), columns)
                 self.assertLess(directory.index('genome-table-scroll'), directory.index('class="genome-result-count"'))
                 navigation = re.search(r'<nav class="collection-nav".*?</nav>', directory).group(0)
@@ -311,7 +328,8 @@ class V04SiteBuildTests(unittest.TestCase):
                 self.assertNotIn(f'id="{retired}"', notes)
             self.assertNotIn('data-guide-frame', notes)
             self.assertNotIn('assets/data-notes.js', notes)
-            self.assertIn('1-based', notes.lower())
+            self.assertIn('data-sequence-inset="true"', notes)
+            self.assertIn('>1,000</text>', notes)
             self.assertEqual(len(re.findall(r'<section id=', notes)), 7)
             self.assertIn('class="track-anatomy-diagram"', notes)
             self.assertIn('role="img" aria-labelledby="anatomy-title anatomy-description"', notes)
@@ -328,7 +346,7 @@ class V04SiteBuildTests(unittest.TestCase):
             self.assertIn('href="assets/examples.json"', notes)
             self.assertNotIn('href="api-guide.md"', notes)
             self.assertNotIn('href="llms.txt"', notes)
-            self.assertIn('https://huggingface.co/datasets/liurulong/terminator', notes)
+            self.assertIn('https://huggingface.co/datasets/liurulong/BTED', notes)
             self.assertNotIn('assets/download-tools.js', genome)
             self.assertNotIn('assets/copy-text.js', genome)
             self.assertIn('assets/copy-text.js', notes)
@@ -413,7 +431,7 @@ class V04SiteBuildTests(unittest.TestCase):
             self.assertIn('class="genome-overview"', genome)
             self.assertIn('Genome size</dt><dd>2.74 Mb', genome)
             self.assertIn('<dt>Phylum</dt><dd>Cyanobacteria', genome)
-            self.assertIn('<dt>Species</dt><dd>Not recorded', genome)
+            self.assertIn('<dt>Species</dt><dd>Not assigned', genome)
             self.assertIn('class="source-context"', genome)
             self.assertIn('Replicates 1 and 2, combined (technical)', genome)
             self.assertLess(genome.index('class="browser-panel"'), genome.index('class="genome-overview"'))
@@ -461,6 +479,12 @@ class V04SiteBuildTests(unittest.TestCase):
         contexts = {row['source_id']: row for row in build_site.read_tsv(
             ROOT / 'data/registry/source_context.tsv', ('source_id',))}
         signals = build_site.load_signals()[0]
+        for sample in signals:
+            self.assertNotRegex(sample['conditions'], r'(?i)\bpool(?:ed|ing)\b|RNA fragmentation|shadow peaks')
+            if sample['sample_id'] == 'GSM2971251':
+                self.assertEqual(sample['conditions'], 'PYE medium; 30°C; harvested at OD590 = 0.3')
+        for context in contexts.values():
+            self.assertNotRegex(context['conditions'], r'(?i)\bpool(?:ed|ing)\b')
         for assembly, source_id, pmid in (
             ('GCF_000022005.1', 'BATTER_S1_004', '29606352'),
             ('GCF_000008685.2', 'BATTER_S1_021', '37402717'),
@@ -481,13 +505,13 @@ class V04SiteBuildTests(unittest.TestCase):
                 shown_assay = 'Term-seq' if expected_assay.startswith('3′ RNA-seq') else expected_assay
                 self.assertIn(f'<dt>Sequencing methods</dt><dd>{shown_assay}', html)
                 self.assertNotIn('<dd>Endpoint assay</dd>', html)
+                self.assertNotIn('Sample strain', html)
                 self.assertIn('class="source-signal"', html)
                 if source_id == 'BATTER_S1_004':
                     self.assertNotIn('geo/query/acc.cgi?acc=GSM2971251', html)
                     self.assertIn('Signal track ·', html)
                     self.assertNotIn('PYE = peptone–yeast extract; 30°C', html)
-                    self.assertIn('<dt>Sample strain</dt><dd>ML76', html)
-                    self.assertIn('differs from browser reference NA1000 (CP001340.1)', html)
+                    self.assertNotIn('ML76', html)
                 else:
                     self.assertIn('Mid-logarithmic phase', html)
                     self.assertIn('Temperature-shifted stationary phase', html)

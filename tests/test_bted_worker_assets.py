@@ -111,12 +111,22 @@ const studyGff = {{
   redistribution_status: "verified_redistributable",
   is_public: 1,
 }};
+const studyGffTbi = {{
+  ...studyGff,
+  asset_key: "v0.4.0--study-GCF_000009045.1-PMID_12345678--tbi",
+  asset_kind: "tbi",
+  logical_path: browserSource.record_root + ".tbi",
+  content_type: "application/octet-stream",
+  byte_size: 40,
+  sha256: "9".repeat(64),
+}};
 const browserAssets = [
   {{ ...asset, asset_key: "v0.3.0--assembly-GCF_000009045.1--fasta", asset_kind: "fasta", logical_path: "assemblies/GCF_000009045.1/reference/reference.fna", byte_size: 200, sha256: "d".repeat(64) }},
   asset,
   {{ ...asset, asset_key: "v0.3.0--assembly-GCF_000009045.1--gff3", asset_kind: "gff3", logical_path: "assemblies/GCF_000009045.1/reference/genes.gff3.gz", byte_size: 300, sha256: "e".repeat(64) }},
   {{ ...asset, asset_key: "v0.3.0--assembly-GCF_000009045.1--tbi", asset_kind: "tbi", logical_path: "assemblies/GCF_000009045.1/reference/genes.gff3.gz.tbi", byte_size: 400, sha256: "f".repeat(64) }},
   studyGff,
+  studyGffTbi,
 ];
 const browserContigs = [
   {{ contig_accession: "plasmid_small", length_bp: 12000 }},
@@ -165,6 +175,9 @@ const dataReleaseManifest = {{
     "assemblies/GCF_000009045.1/reference/genes.gff3.gz": {{ url: "https://huggingface.co/datasets/liurulong/terminator/resolve/0123456789abcdef0123456789abcdef01234567/v0.3.0/assemblies/GCF_000009045.1/reference/genes.gff3.gz", revision: "0123456789abcdef0123456789abcdef01234567", asset_kind: "gff3", byte_size: 300, sha256: "e".repeat(64) }},
     "assemblies/GCF_000009045.1/reference/genes.gff3.gz.tbi": {{ url: "https://huggingface.co/datasets/liurulong/terminator/resolve/0123456789abcdef0123456789abcdef01234567/v0.3.0/assemblies/GCF_000009045.1/reference/genes.gff3.gz.tbi", revision: "0123456789abcdef0123456789abcdef01234567", asset_kind: "tbi", byte_size: 400, sha256: "f".repeat(64) }},
     "genomes/GCF_000009045.1/studies/PMID_12345678/endpoints.gff3.gz": {{ url: "https://huggingface.co/datasets/liurulong/terminator/resolve/abcdefabcdefabcdefabcdefabcdefabcdefabcd/v0.4.0/genomes/GCF_000009045.1/studies/PMID_12345678/endpoints.gff3.gz", revision: "abcdefabcdefabcdefabcdefabcdefabcdefabcd", asset_kind: "gff3", byte_size: 100, sha256: "c".repeat(64) }},
+    "genomes/GCF_000009045.1/studies/PMID_12345678/endpoints.gff3.gz.tbi": {{ url: "https://huggingface.co/datasets/liurulong/terminator/resolve/abcdefabcdefabcdefabcdefabcdefabcdefabcd/v0.4.0/genomes/GCF_000009045.1/studies/PMID_12345678/endpoints.gff3.gz.tbi", revision: "abcdefabcdefabcdefabcdefabcdefabcdefabcd", asset_kind: "tbi", byte_size: 40, sha256: "9".repeat(64) }},
+    "tracks/BATTER_S1_003/signal.forward.bw": {{ url: "https://huggingface.co/datasets/liurulong/terminator/resolve/0123456789abcdef0123456789abcdef01234567/v0.3.0/tracks/BATTER_S1_003/signal.forward.bw", revision: "0123456789abcdef0123456789abcdef01234567", asset_kind: "bigwig", byte_size: 29, sha256: "b".repeat(64) }},
+    "tracks/BATTER_S1_003/signal.reverse.bw": {{ url: "https://huggingface.co/datasets/liurulong/terminator/resolve/0123456789abcdef0123456789abcdef01234567/v0.3.0/tracks/BATTER_S1_003/signal.reverse.bw", revision: "0123456789abcdef0123456789abcdef01234567", asset_kind: "bigwig", byte_size: 29, sha256: "b".repeat(64) }},
     "genomes/GCF_000009045.1/metadata.tsv": {{ url: "https://huggingface.co/datasets/liurulong/terminator/resolve/abcdefabcdefabcdefabcdefabcdefabcdefabcd/v0.4.0/genomes/GCF_000009045.1/metadata.tsv", revision: "abcdefabcdefabcdefabcdefabcdefabcdefabcd", asset_kind: "metadata", byte_size: 50, sha256: "a".repeat(64) }},
   }},
 }};
@@ -342,7 +355,7 @@ process.stdout.write(JSON.stringify({{
         self.assertEqual(default_view["offsetPx"], 18499)
         self.assertEqual(config["defaultSession"]["name"], "BTED · GCF_000009045.1")
         self.assertEqual(config["plugins"][0]["name"], "BTEDTrackPlugin")
-        self.assertEqual(config["plugins"][0]["esmUrl"], "https://preview.example.test/jbrowse/plugins/bted-track-plugin.js?v=78")
+        self.assertEqual(config["plugins"][0]["esmUrl"], "https://preview.example.test/jbrowse/plugins/bted-track-plugin.js?v=86")
         self.assertEqual(config["assemblies"][0]["sequence"]["metadata"]["btedAbout"]["kind"], "sequence")
         endpoint_track = next(track for track in config["tracks"] if track["metadata"]["btedAbout"]["kind"] == "endpoint")
         self.assertEqual(endpoint_track["displays"][0]["renderer"]["mouseover"], "jexl:btedFeatureLabel(feature)")
@@ -350,9 +363,10 @@ process.stdout.write(JSON.stringify({{
         self.assertEqual(endpoint_track["trackId"], "bted_v04_batter_s1_003_endpoints")
         expected_gff3 = "https://huggingface.co/datasets/liurulong/terminator/resolve/abcdefabcdefabcdefabcdefabcdefabcdefabcd/v0.4.0/genomes/GCF_000009045.1/studies/PMID_12345678/endpoints.gff3.gz"
         self.assertEqual(endpoint_track["adapter"]["type"], "BTEDPrimaryEndpointAdapter")
-        self.assertEqual(endpoint_track["adapter"]["endpointAdapter"]["type"], "Gff3Adapter")
+        self.assertEqual(endpoint_track["adapter"]["endpointAdapter"]["type"], "Gff3TabixAdapter")
         self.assertNotIn("get(feature,'bted_primary_class')!='non-primary'", endpoint_track["displays"][0].get("jexlFilters", []))
-        self.assertEqual(endpoint_track["adapter"]["endpointAdapter"]["gffLocation"]["uri"], expected_gff3)
+        self.assertEqual(endpoint_track["adapter"]["endpointAdapter"]["gffGzLocation"]["uri"], expected_gff3)
+        self.assertEqual(endpoint_track["adapter"]["endpointAdapter"]["index"]["location"]["uri"], expected_gff3 + ".tbi")
         self.assertEqual(endpoint_track["metadata"]["GFF3_download"], expected_gff3)
         self.assertEqual(endpoint_track["metadata"]["source_ids"], ["BATTER_S1_003"])
         self.assertEqual(endpoint_track["metadata"]["btedContigCounts"], {"NC_000964.3": 1070})
@@ -455,7 +469,7 @@ const env = { ASSETS: { async fetch() { return new Response('unchanged', { statu
   headers: { 'cache-control': 'no-cache', etag: 'original' } }); } } };
 for (const path of ['/jbrowse/static/js/main.de203b0d.js', '/jbrowse/static/js/6514.48beaae4.chunk.js',
   '/jbrowse/static/css/main.12345678.css', '/jbrowse/static/js/main.bted-sequence-v3.js',
-  '/jbrowse/static/js/7496.bted-sequence-v3.chunk.js', '/jbrowse/static/js/8948.bted-sequence-v3.chunk.js', '/jbrowse/plugins/bted-track-plugin.js?v=78']) {
+  '/jbrowse/static/js/7496.bted-sequence-v3.chunk.js', '/jbrowse/static/js/8948.bted-sequence-v3.chunk.js', '/jbrowse/plugins/bted-track-plugin.js?v=86']) {
   const result = await staticAsset(new Request('https://bted.example' + path), env);
   assert.equal(result.headers.get('cache-control'), 'public, max-age=31536000, immutable');
   assert.equal(result.headers.get('etag'), 'original'); assert.equal(await result.text(), 'unchanged');

@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 SPEC = importlib.util.spec_from_file_location(
     "bted_validate_site", ROOT / "scripts/validate-site.py"
 )
@@ -37,6 +38,7 @@ class SiteFormatValidationTests(unittest.TestCase):
             validate_site.check_links(page, site, "index.html", problems)
             self.assertEqual(problems, [])
             page.write_text('<a href="experimental/no/such/file">Broken</a>', encoding="utf-8")
+            problems = []
             validate_site.check_links(page, site, "index.html", problems)
             self.assertEqual(len(problems), 1)
             (site / "data-notes.html").write_text("notes", encoding="utf-8")
@@ -94,6 +96,61 @@ class SiteFormatValidationTests(unittest.TestCase):
             shutil.rmtree(site)
 
         self.assertEqual(problems, [])
+
+    def test_relocated_hf_v03_base_url_in_release_manifest_is_accepted(self) -> None:
+        commit = "abcdef0123456789abcdef0123456789abcdef01"
+        base = f"https://huggingface.co/datasets/other-org/BTED/resolve/{commit}/v0.3.0"
+        test_root = ROOT / "tmp"
+        test_root.mkdir(exist_ok=True)
+        site = test_root / f"validate-hf-relocated-{uuid.uuid4().hex}"
+        (site / "assets").mkdir(parents=True)
+        try:
+            (site / "assets/data-release.json").write_text(json.dumps({
+                "releaseVersion": "v0.3.0",
+                "baseUrl": base,
+                "revision": commit,
+            }), encoding="utf-8")
+            problems: list[str] = []
+            validate_site.validate_fixed_hf_release(site, problems)
+        finally:
+            shutil.rmtree(site)
+        self.assertEqual(problems, [])
+
+    def test_validate_experimental_storage_checks_revision_and_overrides(self) -> None:
+        commit = "a" * 40
+        other = "b" * 40
+        test_root = ROOT / "tmp"
+        test_root.mkdir(exist_ok=True)
+        site = test_root / f"validate-exp-storage-{uuid.uuid4().hex}"
+        (site / "assets").mkdir(parents=True)
+        storage_path = site / "assets/experimental-storage.json"
+        valid_entry = {
+            "path": "experimental/GCF_000005845.2/reference/reference.fa.gz",
+            "sha256": "c" * 64,
+            "byte_size": 123,
+        }
+        try:
+            storage_path.write_text(json.dumps({
+                "revision": commit,
+                "files": {"genomes/experimental-only/GCF_000005845.2/reference/reference.fa.gz": valid_entry},
+            }), encoding="utf-8")
+            problems: list[str] = []
+            validate_site.validate_experimental_storage(site, problems, expected_revision=commit)
+            self.assertEqual(problems, [])
+
+            problems = []
+            validate_site.validate_experimental_storage(site, problems, expected_revision=other)
+            self.assertTrue(any("does not match expected" in p for p in problems))
+
+            storage_path.write_text(json.dumps({
+                "revision": commit,
+                "files": {"experimental/GCF_000005845.2/reference/reference.fa.gz": {**valid_entry, "revision": other}},
+            }), encoding="utf-8")
+            problems = []
+            validate_site.validate_experimental_storage(site, problems, expected_revision=commit)
+            self.assertTrue(any("per-file revision override" in p for p in problems))
+        finally:
+            shutil.rmtree(site)
 
     def test_only_canonical_versioned_v03_download_tables_are_allowed(self) -> None:
         canonical = {

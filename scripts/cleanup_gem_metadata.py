@@ -18,7 +18,7 @@ from huggingface_hub import HfApi, CommitOperationDelete, CommitOperationAdd, hf
 from annotation_transfer_budget import Budget
 from recover_gem_cds import save_json
 
-REPO = 'liurulong/terminator'
+REPO = 'liurulong/BTED'
 KINDS = {'metadata.tsv', 'metadata.json', 'provenance/batter/metadata.json'}
 PATTERN = re.compile(r'^v0\.5\.0/genomes/batter-([0-9]{3})/([^/]+)/(metadata\.tsv|metadata\.json|provenance/batter/metadata\.json)$')
 NOTE = '## GEM per-genome metadata cleanup (2026-10-27)'

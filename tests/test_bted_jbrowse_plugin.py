@@ -24,7 +24,8 @@ class FeatureRendererType {
 const pluginManager = {
   jexl: {addFunction(name, fn){if(name==='btedStrandColor')colorFunction=fn;}},
   jbrequire(name){
-    if(name==='react')return {createElement(tag, props, ...children){return {tag:typeof tag==='string'?tag:'component',props,children};}};
+    if(name==='react')return {useRef(){return {current:null};},useEffect(){},
+      createElement(tag, props, ...children){return {tag:typeof tag==='string'?tag:'component',props,children};}};
     if(name==='@jbrowse/core/pluggableElementTypes')return {GlyphType:class {constructor(settings){Object.assign(this,settings);}}};
     if(name==='@jbrowse/core/configuration')return {readConfObject(config){return config;},getConf(config,key){return config[key];},ConfigurationSchema(){return {};}};
     if(name==='@jbrowse/core/util')return {getContainingTrack(display){return display.track || {};},getContainingView(display){return display.view;}};
@@ -120,7 +121,8 @@ const sequence = visibleText(renderAbout({kind:'sequence',assembly:'GCA_00000732
 if(!sequence.includes('2,100,000 bp') || /adapter|trackId|CONFIGURATION|path\/to/.test(sequence))throw Error('Reference sequence exposes native configuration');
 const annotation = visibleText(renderAbout({kind:'reference',assembly:'GCA_000166735.2',annotation_source:'GTDB R207',annotation_type:'CDS predictions',count_unit:'CDS',record_count:3414}));
 if(!annotation.includes('GTDB R207') || !annotation.includes('3,414 CDS'))throw Error('Annotation About lost its source or count');
-const projection=visibleText(renderAbout({...about,assembly:'GCF_000005845.2'},{original_assembly:'GCF_000005845.1'}));
+const projection=visibleText(renderAbout({...about,conditions:'Log phase',assembly:'GCF_000005845.2'},{original_assembly:'GCF_000005845.1'}));
+if(!projection.includes('Conditions') || !projection.includes('Log phase'))throw Error('Study conditions missing from endpoint About');
 if(!projection.includes('Coordinates mapped from GCF_000005845.1 to GCF_000005845.2.'))throw Error('Projected coordinate origin missing');
 const signalAbout=visibleText(renderAbout({...about,kind:'signal',record_count:'',sample_id:'GSM123',raw_data_accessions:'GSM123, GSE456, GSE456'},{signal_values:'Source BigWig values'}));
 if(/GSM123|GSE456|Raw data/.test(signalAbout) || !signalAbout.includes('Source BigWig values'))throw Error('Signal identifiers exposed or units lost');
@@ -143,6 +145,34 @@ try{mod.validateSharedState({...share,tracks:[{id:'unknown',height:44}]},new Set
 const rectangles=[];
 const ctx={fillStyle:'',clearRect(){},fillRect(x,y,w,h){rectangles.push({x,y,w,h,color:this.fillStyle});},beginPath(){},moveTo(){},lineTo(){},stroke(){},fillText(){}};
 const signal=(source,score,start)=>({get(key){return {source,score,start,end:start+1}[key];}});
+// NC_000964.3:6784–6786. Hit-testing must use the same projected bars as painting.
+const peak=signal('minus',13,6784);
+const features=[signal('minus',2,6783),peak,signal('minus',7,6785),signal('plus',30,6784)];
+let hovered,selected;
+function signalCanvas(reversed=false,bpPerPx=0.025){
+  const {props}=mirroredRenderer.ReactComponent({width:4/bpPerPx,height:100,bpPerPx,features,
+    regions:[{start:6782,end:6786,reversed}],displayModel:{
+      setFeatureUnderMouse(f){hovered=f;},selectFeature(f){selected=f;}
+    }});
+  props.ref.current={getBoundingClientRect:()=>({left:10,top:20,width:120,height:80})};
+  return props;
+}
+const canvas=signalCanvas();
+for(const [x,pos,score] of [[39,null,null],[40,6784,2],[69,6784,2],[70,6785,13],[99,6785,13],[100,6786,7]]){
+  canvas.onMouseMove({clientX:x,clientY:65});
+  if(pos===null ? hovered!==undefined : hovered?.get('start')!==pos || hovered.get('end')!==pos || hovered.get('score')!==score)
+    throw Error('Incorrect signal hover at '+x);
+}
+canvas.onClick({clientX:85,clientY:65});
+if(selected!==peak || selected.get('start')!==6784)throw Error('Signal click changed the underlying interval');
+canvas.onMouseMove({clientX:85,clientY:55});
+if(hovered.get('score')!==30)throw Error('Signal hover picked the wrong strand');
+signalCanvas(true).onMouseMove({clientX:55,clientY:65});
+if(hovered.get('score')!==13)throw Error('Reversed signal hit picked a neighbor');
+signalCanvas(false,2).onMouseMove({clientX:85,clientY:65});
+if(hovered.get('score')!==13)throw Error('Overlapping pixels must use the visible peak');
+canvas.onMouseLeave();
+if(hovered!==undefined)throw Error('Signal tooltip stayed visible after mouse leave');
 const maximum=mod.paintMirroredSignal(ctx,[signal('plus',10,20),signal('minus',5,20)],{start:0,end:100,reversed:false},1,100,180,10);
 // Viewport statistics share one scale across both strands and all render blocks.
 const stable=[];
@@ -536,6 +566,9 @@ const recoveredRevision = 'e'.repeat(40), referenceRevision = 'f'.repeat(40);
 const recoveredUrls = [
   `/v0.5.1/annotation-recovery/2026-10-14/genomes/3300028569_36/genes.gff3`,
   `/v0.5.0/genomes/batter-030/3300028569_36/annotations/recovered/genes.gff3`,
+  `/v0.5.0/genomes/batter-030/3300028569_36/annotations/genes.gff3`,
+  `/v0.5.0/genomes/batter-030/3300028569_36/annotations/genes.gff3.gz`,
+  `/v0.5.0/genomes/batter-030/3300028569_36/annotations/genes.gff3.gz.tbi`,
 ].map(path => 'https://huggingface.co/datasets/liurulong/terminator/resolve/'+recoveredRevision+path);
 let recoveredUrl;
 globalThis.fetch=async (input,init={})=>{
@@ -547,7 +580,7 @@ globalThis.fetch=async (input,init={})=>{
   }
   if(request.url.endsWith('/api/batter/3300028569_36'))return Response.json({
     revision:referenceRevision, annotation:{annotation_revision:recoveredRevision},
-    browser_files:{'genes.gff3':{url:recoveredUrl,sha256:'c'.repeat(64),fallback_url:'/api/batter/3300028569_36/files/genes.gff3?revision='+referenceRevision}}
+    browser_files:{[recoveredUrl.split('/').at(-1)]:{url:recoveredUrl,sha256:'c'.repeat(64),fallback_url:'/api/batter/3300028569_36/files/'+recoveredUrl.split('/').at(-1)+'?revision='+referenceRevision}}
   });
   if(request.url.includes('/api/batter/3300028569_36/files/'))return new Response('CDS',{headers:{'x-bted-sha256':'c'.repeat(64),'x-bted-revision':referenceRevision}});
   if(request.url.endsWith('/assets/data-release.json'))return Response.json({releaseVersion:'v0.4.0',assets:{'assemblies/GCF_000005845.1/reference/reference.fna.fai':asset}});
@@ -575,7 +608,7 @@ for(recoveredUrl of recoveredUrls){
   const source=fs.readFileSync(process.argv[1],'utf8');
   await import('data:text/javascript,'+encodeURIComponent(source)+`#${encodeURIComponent(recoveredUrl)}`);
   assert.equal(await (await fetch(recoveredUrl)).text(),'CDS');
-  assert.equal(calls.at(-1).url,'https://bted.example/api/batter/3300028569_36/files/genes.gff3?revision='+referenceRevision);
+  assert.equal(calls.at(-1).url,'https://bted.example/api/batter/3300028569_36/files/'+recoveredUrl.split('/').at(-1)+'?revision='+referenceRevision);
   await assert.rejects(fetch(recoveredUrl.replace(recoveredRevision,'d'.repeat(40))),/Failed to fetch/);
 }
 '''

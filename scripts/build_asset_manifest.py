@@ -13,8 +13,8 @@ from experimental_signals import signal_assets
 
 
 ROOT = Path(__file__).resolve().parents[1]
-OLD_REVISION = "90651318aedf5a5ca26b8308070927d36fd3d6c9"
-HF_PREFIX = "https://huggingface.co/datasets/liurulong/terminator/resolve"
+OLD_REVISION = "f78f65e861019646d7dc3a29be8f90118eca30bf"
+HF_PREFIX = "https://huggingface.co/datasets/liurulong/BTED/resolve"
 SHARED_ROLES = {
     "reference_fai", "reference_fasta", "reference_gff3", "reference_tbi",
     "raw_bigwig_forward", "raw_bigwig_reverse",

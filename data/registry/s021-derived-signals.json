@@ -9,7 +9,7 @@
     {
       "condition_id": "log",
       "label": "Mid-logarithmic phase",
-      "conditions": "Barbour–Stoenner–Kelly II (BSK-II) medium; mid-logarithmic phase at 35°C",
+      "conditions": "BSK-II medium; mid-logarithmic phase",
       "assay": "3′ RNA-seq (modified from Term-seq)",
       "derived": true,
       "aggregation": "arithmetic_mean",
@@ -143,7 +143,7 @@
     {
       "condition_id": "TS-stationary",
       "label": "Temperature-shifted stationary phase",
-      "conditions": "Barbour–Stoenner–Kelly II (BSK-II) medium; mid-logarithmic phase at 35°C, approximately 23°C for 48 h, then 35°C for 48 h to stationary phase",
+      "conditions": "BSK-II medium; temperature-shifted stationary phase",
       "assay": "3′ RNA-seq (modified from Term-seq)",
       "derived": true,
       "aggregation": "arithmetic_mean",

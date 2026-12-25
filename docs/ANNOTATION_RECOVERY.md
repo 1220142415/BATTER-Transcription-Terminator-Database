@@ -1,9 +1,15 @@
 # Recovering gene annotations
 
 Current coverage and open work are summarized in [current deployment](releases/current.md).
-GTDB recovery is complete: 62,291 assemblies have annotations, including 18,470
-recovered sets. GEM has 12,792 recovered annotations online; the 6,309 non-GEM
-additions described below remain inactive in production.
+All 62,291 GTDB assemblies have indexed annotations: 43,821 from NCBI and
+18,470 CDS-only sets from GTDB R207. GEM has 33,676 annotated genomes
+(14,318 indexed and 19,358 plain GFF3, including 41 with partial contig
+coverage). The other 9,228 lack a registered, reference-compatible annotation.
+All 29 public Experimental assemblies have annotation files.
+
+GEM gene files now share the same `annotations/` directory. Recovery describes
+how a file was matched to the reference, not a separate collection. Source,
+coverage and reference identifiers are retained in the annotation registry.
 
 For local task selection, start at `_workspace/PROGRESS.md`, then read the relevant
 batch status and [deployment.md](deployment.md). The dated runs below preserve
@@ -27,7 +33,7 @@ The reference remains `9f81698a3cee64f4eaf90b90cd36d640f38d9315`.
 Sixteen pilots passed JBrowse 4.3.0 loading and rendering before batch recovery.
 
 HF publication completed at
-[`765f663d12e49b06721ca03aecc7d1c64daa78cb`](https://huggingface.co/datasets/liurulong/terminator/tree/765f663d12e49b06721ca03aecc7d1c64daa78cb/v0.5.0/catalogues)
+[`765f663d12e49b06721ca03aecc7d1c64daa78cb`](https://huggingface.co/datasets/liurulong/BTED/tree/765f663d12e49b06721ca03aecc7d1c64daa78cb/v0.5.0/catalogues)
 in the existing
 `v0.5.0/genomes/batter-<batch>/<genome>/annotations/recovered/genes.gff3` layout.
 New uploads contain only per-genome GFF3; compact source/checksum provenance is
@@ -109,7 +115,7 @@ proteins. CDS interval bases total 13,115,024,496 including overlaps, rather tha
 unique genome coverage. Four source-route JBrowse samples rendered successfully.
 
 HF publication and remote acceptance completed at
-[`b00d63a7d7105c77e331ff6a2a5f221db5d01942`](https://huggingface.co/datasets/liurulong/terminator/tree/b00d63a7d7105c77e331ff6a2a5f221db5d01942/v0.5.0/catalogues).
+[`b00d63a7d7105c77e331ff6a2a5f221db5d01942`](https://huggingface.co/datasets/liurulong/BTED/tree/b00d63a7d7105c77e331ff6a2a5f221db5d01942/v0.5.0/catalogues).
 The existing recovered GFF3 layout is unchanged. All 13,049 prior manifest entries
 are preserved; the manifest now has 19,358 entries. Two accepted immutable
 checkpoints cover all 6,309 new paths, sizes and LFS SHA256 values; 22 actual
@@ -123,7 +129,7 @@ are in workspace `BTED/_workspace/outputs/BTED-legacy-sources-2026-10-27/`. Repr
 `prepare_legacy_cds_registration.py` and `report_legacy_cds_recovery.py`.
 The six recovery tests and 16 focused browser/API tests passed.
 
-**Production has not enabled these additions.** Local D1 increment preparation
+At the time of this handoff, the additions were staged. Local D1 increment preparation
 passed against the real snapshot, updating 12,618 existing directory rows without
 directory/taxonomy cloning or FTS rebuilding. The GEM collection version remains
 unchanged; the new legacy alias `fbd94c2f8757818dac80864a` points to existing
@@ -133,9 +139,9 @@ SQL, staged registries and revision settings are in
 `website/b00d63a7d7105c77e331ff6a2a5f221db5d01942/` under that output directory.
 Worker/API and reference-details/track source labels are implemented and checked
 locally, including the inspected third-party partial example in
-`qa/origin-copy.png`. Enabling the new revision, applying SQL and deploying need
-separate authorization. Once enabled, GEM Legacy will have 33,676 Available
-(41 partial) and 9,228 Missing. See `WEBSITE_HANDOFF.md` for activation steps.
+`qa/origin-copy.png`. The production directory and file inventory subsequently
+confirmed 33,676 Available (41 partial) and 9,228 Missing. The historical
+activation SQL should not be reapplied.
 
 The remaining 976 NCBI targets retain failure reasons, principally published
 protein/phase checks, nonidentical contigs and complex joined CDS. UHGG did not
@@ -154,9 +160,9 @@ published snapshot, rather than the current collection totals.
 
 The recovery covers **257 genomes**: 241 with all reference contigs matched and 16 with partial contig coverage. NCBI contributes 4 complete and 16 partial matches, GEM 1 complete match, and Almeida 236 complete matches. The package contains 515 files and 109,320,403 bytes.
 
-Current files are under `v0.5.0/genomes/batter-<batch>/<genome>/annotations/recovered/`, with the catalogue at `v0.5.0/catalogues/annotation-recovery.json`, fixed to HF commit `2acf28d9cf0a276f05e6a1456d56c92ccc2292b7`. The reference remains fixed to `9f81698a3cee64f4eaf90b90cd36d640f38d9315`.
+That snapshot stored files under `v0.5.0/genomes/batter-<batch>/<genome>/annotations/recovered/`, with the catalogue at `v0.5.0/catalogues/annotation-recovery.json`, fixed to HF commit `2acf28d9cf0a276f05e6a1456d56c92ccc2292b7`. The reference remains fixed to `9f81698a3cee64f4eaf90b90cd36d640f38d9315`.
 
-The earlier [v0.5.1 recovery package](https://huggingface.co/datasets/liurulong/terminator/tree/82180c1e12905470b9c3e3e56c80e5ea510e8460/v0.5.1/annotation-recovery/2026-10-14) remains available at its fixed historical commit. The current layout retains the recovered GFF3 and provenance bytes.
+The earlier [v0.5.1 recovery package](https://huggingface.co/datasets/liurulong/BTED/tree/82180c1e12905470b9c3e3e56c80e5ea510e8460/v0.5.1/annotation-recovery/2026-10-14) remains available at its fixed historical commit. The main branch retains the recovered GFF3 files and a consolidated provenance registry. Individual provenance files remain in the historical snapshot.
 
 ### Coordinate matching
 

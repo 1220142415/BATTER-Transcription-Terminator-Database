@@ -16,22 +16,31 @@ ROOT = Path(__file__).resolve().parents[1]
 HARNESS = r"""
 const fs = require('fs');
 const vm = require('vm');
+const {gzipSync} = require('node:zlib');
+function block(text) {
+  const gzip = gzipSync(text);
+  const header = Buffer.from([31,139,8,4,0,0,0,0,0,255,6,0,66,67,2,0,0,0]);
+  header.writeUInt16LE(gzip.length + 7, 16);
+  return Buffer.concat([header, gzip.subarray(10)]);
+}
 const files = {
   'https://bted.example/v0.4.0/genomes/GCF_TEST/metadata.tsv': 'source_id\tpmid\nS1\t123\n',
-  'https://bted.example/v0.4.0/genomes/GCF_TEST/studies/PMID_123/endpoints.gff3.gz': 'GFF3-bytes',
+  'https://bted.example/v0.4.0/genomes/GCF_TEST/studies/PMID_123/endpoints.gff3.gz': gzipSync('GFF3-bytes'),
+  'https://bted.example/v0.4.0/genomes/GCF_TEST/studies/PMID_123/endpoints.bed.gz':
+    Buffer.concat([block('first\n'), block('second\n'), block('')]),
 };
 const worker = process.argv[2] === 'worker';
 const assets = Object.keys(files).map((url, index) => ({url, ...(worker ? {fallback_url: `/api/assets/test-${index}`} : {})}));
 let clickHandler, archiveBlob, downloadName;
 const links = Object.keys(files).map((href, index) => ({
   href,
-  dataset: {zipPath: index ? 'GCF_TEST/studies/PMID_123/endpoints.gff3.gz' : 'GCF_TEST/metadata.tsv'},
+  dataset: {zipPath: href.split('/genomes/')[1]},
 }));
 const button = {disabled: false, addEventListener(event, fn) {if (event === 'click') clickHandler = fn;}};
 const status = {textContent: ''};
 const frame = {dataset: {config: 'assemblies/GCF_TEST.config.json'}, src: '', closest() {return {closest() {return {append() {}};}};}};
 const select = {value: '', addEventListener() {}};
-const root = {dataset: {assembly: 'GCF_TEST'}, querySelectorAll(selector) {
+const root = {dataset: {assembly: 'GCF_TEST', releaseVersion: 'v0.5.0'}, querySelectorAll(selector) {
   return selector === '[data-package-file][data-zip-path]' ? links : [];
 }};
 global.window = {location: {search: '', href: 'https://bted.example/genomes/GCF_TEST.html'},
@@ -69,7 +78,7 @@ vm.runInThisContext(fs.readFileSync(process.argv[1], 'utf8'));
 
 
 class GenomeZipTests(unittest.TestCase):
-    def test_genome_zip_contains_only_gff3_and_readable_metadata(self) -> None:
+    def test_genome_zip_extracts_plain_gzip_and_multiblock_bgzf(self) -> None:
         for mode in ('worker', 'pages'):
             with self.subTest(mode=mode):
                 self.check_zip(mode)
@@ -81,15 +90,19 @@ class GenomeZipTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         outcome = json.loads(result.stdout)
-        self.assertEqual(outcome["filename"], "BTED-v0.4.0-GCF_TEST.zip")
-        self.assertEqual(outcome["status"], "Study files ready: 2 files.")
+        self.assertEqual(outcome["filename"], "BTED-Experimental-GCF_TEST.zip")
+        self.assertEqual(outcome["status"], "ZIP ready: BTED-Experimental-GCF_TEST.zip")
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(outcome["archive"]))) as archive:
             self.assertEqual(archive.namelist(), [
                 "GCF_TEST/metadata.tsv",
-                "GCF_TEST/studies/PMID_123/endpoints.gff3.gz",
+                "GCF_TEST/studies/PMID_123/endpoints.gff3",
+                "GCF_TEST/studies/PMID_123/endpoints.bed",
             ])
             self.assertEqual(archive.read("GCF_TEST/metadata.tsv"), b"source_id\tpmid\nS1\t123\n")
-            self.assertFalse(any(name.endswith((".json", ".bed", ".csv")) for name in archive.namelist()))
+            self.assertEqual(archive.read("GCF_TEST/studies/PMID_123/endpoints.gff3"), b"GFF3-bytes")
+            self.assertEqual(archive.read("GCF_TEST/studies/PMID_123/endpoints.bed"), b"first\nsecond\n")
+            self.assertTrue(all(f.compress_type == zipfile.ZIP_DEFLATED for f in archive.infolist()))
+            self.assertIsNone(archive.testzip())
 
 
 if __name__ == "__main__":

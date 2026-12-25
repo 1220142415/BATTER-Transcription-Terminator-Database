@@ -45,4 +45,4 @@ Run `python scripts/export_experimental_metadata.py` to validate the registry ag
 | `experimental-publications.tsv` | [One citation per PMID](../data/registry/experimental-publications.tsv) |
 | `archive-roles.json` | [Archive roles](../site/assets/archive-roles.json) as a JSON object |
 
-Encode each TSV as an array of objects with string values in header order. Preserve empty fields and internal `raw_data_accessions`; the Worker removes that column from public downloads. Verify the view against the registry and compare each assembly's TSV with its subset of the bulk export. Updating staged files alone does not update D1.
+Encode each TSV as an array of objects with string values in header order. Preserve empty fields and both internal fields, `sample_strain` and `raw_data_accessions`. The Worker and static build omit both columns from public TSVs. Verify the view against the registry and compare each assembly's TSV with its subset of the bulk export. Updating staged files alone does not update D1.

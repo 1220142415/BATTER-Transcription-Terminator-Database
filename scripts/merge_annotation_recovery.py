@@ -14,7 +14,7 @@ from prepare_annotation_recovery import annotation_path, MANIFEST_PATH
 ROOT = Path(__file__).resolve().parents[1]
 AUDIT = ROOT / 'dist/annotation-recovery-2026-10-14'
 OLD_PREFIX = 'v0.5.1/annotation-recovery/2026-10-14'
-REPO = 'liurulong/terminator'
+REPO = 'liurulong/BTED'
 
 
 def merge():

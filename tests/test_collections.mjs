@@ -289,6 +289,12 @@ test('GTDB scientific URLs retain per-genome revision and config uses the exact 
     assert.equal(new Set(allTracks.map(t => t.trackId)).size, allTracks.length, 'Reference sequence and feature track identifiers must be distinct');
     assert.equal(config.defaultSession.views[0].displayedRegions[0].end, 10000);
     assert.deepEqual(config.tracks.find(t => t.metadata.btedAbout.kind === 'prediction').metadata.btedContigCounts, {chr:3});
+    const [fasta] = config.assemblies[0].sequence.metadata.btedDownloads;
+    assert.equal(fasta.url, config.assemblies[0].sequence.adapter.fastaLocation.uri);
+    assert.equal(fasta.kind, 'sequence');
+    assert.equal(config.assemblies[0].sequence.metadata.btedDownloads.length, 1);
+    const genes = config.tracks.find(t=>t.trackId==='gtdb_genes');
+    assert.equal(genes.metadata.btedDownloads[0].url, genes.adapter.gffGzLocation.uri);
     const downloads=config.tracks.find(t=>t.trackId==='gtdb_prediction').metadata.btedDownloads;
     assert.equal(downloads.length,2);
     assert(downloads.every(file=>file.kind==='prediction'&&file.url.includes('/api/collections/gtdb/')&&file.filename.startsWith('GCA_000007325.1.')));

@@ -5,6 +5,14 @@ from pathlib import Path
 
 REGISTRY = Path(__file__).resolve().parents[1] / 'data/registry/experimental-predictions.json'
 HF_PREFIX = 'https://huggingface.co/datasets/liurulong/terminator/resolve'
+HF_PINNED_PATH_PATTERN = re.compile(
+    r'^https://huggingface\.co/datasets/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/resolve/[0-9a-f]{40}/(.+)$'
+)
+
+
+def _hf_pinned_suffix(uri):
+    match = HF_PINNED_PATH_PATTERN.fullmatch(str(uri or ''))
+    return match.group(1) if match else None
 
 
 def load_predictions(path=REGISTRY):
@@ -49,7 +57,10 @@ def apply_prediction_track(config, genome):
         return config
     assembly = config['assemblies'][0]
     expected = row['reference']['source_url']
-    if assembly['sequence']['adapter']['fastaLocation']['uri'] != expected:
+    actual = assembly['sequence']['adapter']['fastaLocation']['uri']
+    actual_suffix = _hf_pinned_suffix(actual)
+    expected_suffix = _hf_pinned_suffix(expected)
+    if actual != expected and not (actual_suffix is not None and actual_suffix == expected_suffix):
         raise ValueError(f'Prediction reference differs from browser: {genome}')
     urls = {name: f"{HF_PREFIX}/{data['revision']}/v0.5.0/genomes/experimental-only/{genome}/predictions/{row.get('run', data['run'])}/{name}" for name in row['files']}
     track_id = 'bted_experimental_prediction'

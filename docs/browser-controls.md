@@ -41,9 +41,9 @@ Within one reference assembly, sources from the same publication can share one m
 
 Projected track headers show the full configured title, including the PMID and sequencing assay. Prediction tracks appear last in each default view; the other tracks retain their relative order.
 
-**Download track data** offers the merged unique-endpoint GFF3 and BED, the original records with their merged-endpoint mapping, and the original source GFF3 files. The GFF3 supports **Visible region GFF3**; BED and provenance are downloaded as whole files. Merged track counts describe unique endpoints in that publication. The directory and metadata TSV sum these counts across publications. Original source files can contain more records.
+**Download track data** offers the merged unique-endpoint GFF3 and BED, the original records with their merged-endpoint mapping, and the original source GFF3 files. Choose **Visible region** to export GFF3 records in the current view. BED and provenance are available only as full files. Merged track counts describe unique endpoints in that publication. The directory and metadata TSV sum these counts across publications. Original source files can contain more records.
 
-Prediction tracks offer their registered files through **Download track data**. **Whole file** preserves the published compressed file. **Visible region GFF3** on experimental endpoint tracks reads both plain and gzip/BGZF sources and saves an uncompressed GFF3 for the selected coordinates.
+Reference sequence and gene annotation tracks offer **Visible region** (FASTA or GFF3) and **Full file** (the original file across all contigs). Prediction and putative terminator tracks offer their registered files through **Download track data**. **Full file** preserves the published compressed file. For experimental endpoints, **Visible region** saves an uncompressed GFF3 from plain or gzip/BGZF sources.
 
 ## Primary classification for experimental ends and predictions
 
@@ -67,7 +67,7 @@ Positive and negative strands share a zero line and the same visible-window maxi
 
 The embedded view retains navigation, track order, strand filters, reference direction and sequence controls. Application-level session/plugin management remains in the full browser. Menus omit unsupported displays, disabled actions and duplicate exports. User-added tracks retain their native controls. Mirrored signal tracks do not support SVG export.
 
-The embedded frame follows the rendered track height when tracks are added, hidden, minimized or resized. It includes its border thickness so the whole browser needs no inner vertical scrollbar; scroll the page to browse the track stack. Dense individual tracks remain scrollable. Download groups use compact PMID rows; **Download ZIP** includes the study files and source metadata, while prediction files have separate BED/GFF3 links.
+The embedded frame follows the rendered track height when tracks are added, hidden, minimized or resized. It includes its border thickness so the whole browser needs no inner vertical scrollbar; scroll the page to browse the track stack. Dense individual tracks remain scrollable. ZIP archives contain ready-to-use files without nested gzip compression. On GTDB and GEM pages, **Download ZIP** includes the reference FASTA and all available annotation, prediction and putative terminator files. On experimental pages, **Download ZIP** saves `BTED-Experimental-<assembly>.zip`. Each assembly directory contains `metadata.tsv` and a `studies/PMID_<number>/` folder per publication. Mapped files are grouped under `mapped-from-<original assembly>/`. **Metadata (TSV)** downloads the table alone. Use **Download track data** in the track menu for individual files and predictions.
 
 The details and track-list panels use a same-origin React portal with isolated styles. Without an external host, JBrowse uses its native panel. **Reload** creates a fresh browser view while reusing valid cached data.
 

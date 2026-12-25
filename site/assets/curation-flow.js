@@ -61,8 +61,8 @@
     if (!canvas.clientWidth || canvas.clientWidth === previousWidth) return;
     previousWidth = canvas.clientWidth;
     const mobile = previousWidth < 600;
-    const diagramWidth = mobile ? previousWidth : Math.max(880, previousWidth);
-    const margin = 12, gap = 24;
+    const diagramWidth = previousWidth;
+    const margin = 12, gap = mobile ? 24 : 32;
     const cardWidth = mobile ? diagramWidth - margin * 2 : (diagramWidth - margin * 2 - gap) / 2;
     cards.style.transform = "none";
     const sizes = stages.map((stage, index) => {
@@ -78,7 +78,9 @@
     const bottomTop = mobile ? 0 : rowTops[1];
     cy.batch(() => stages.forEach((stage, index) => {
       const { width, height } = sizes[index];
-      const x = mobile ? diagramWidth / 2 : index % 2 === 0 ? margin + width / 2 : diagramWidth - margin - width / 2;
+      // Desktop: 01 → 02, then down to 03 and left to 04.
+      const rightColumn = index === 1 || index === 2;
+      const x = mobile ? diagramWidth / 2 : margin + width / 2 + (rightColumn ? width + gap : 0);
       const row = mobile ? index : Math.floor(index / 2);
       const y = rowTops[row] + rowHeights[row] / 2;
       const node = cy.getElementById(stage.id);
